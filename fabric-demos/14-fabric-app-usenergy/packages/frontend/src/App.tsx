@@ -14,7 +14,11 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { VegaVisual, useCssTheme, type VisualizationSpec } from '@microsoft/fabric-visuals';
+import {
+  EmbeddableVegaVisual,
+  useCssTheme,
+  type VisualizationSpec,
+} from '@microsoft/fabric-visuals/embeddable';
 import type { DataTable } from '@microsoft/fabric-visuals-core';
 
 import { useTheme } from '@/hooks/theme.context';
@@ -353,7 +357,7 @@ function ExplorerPageView({
             detail="MWh, with month-over-month change in the tooltip."
           />
           <div className="h-96">
-            <VegaVisual
+            <EmbeddableVegaVisual
               spec={trendSpec}
               data={table}
               theme={visualTheme}
@@ -384,7 +388,7 @@ function ExplorerPageView({
                 detail="Compare every reporting jurisdiction on a common scale."
               />
               <div className="h-[36rem]">
-                <VegaVisual
+                <EmbeddableVegaVisual
                   spec={stateComparisonSpec}
                   data={stateComparisonTable(rows)}
                   theme={visualTheme}
@@ -437,7 +441,7 @@ function ExplorerPageView({
         <article className="rounded-2xl border border-border bg-card p-400">
           <CardHeading title="Selected state generation mix" detail="MWh by EIA energy source." />
           <div className="h-96">
-            <VegaVisual
+            <EmbeddableVegaVisual
               spec={fuelSpec}
               data={fuelTable(stateFuelRows)}
               theme={visualTheme}

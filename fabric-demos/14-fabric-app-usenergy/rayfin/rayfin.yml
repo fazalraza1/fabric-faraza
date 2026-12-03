@@ -12,6 +12,7 @@ services:
     allowedRedirectUris:
       - http://localhost:5173
       - http://127.0.0.1:5173
+      - https://dry-ridge-a9456fb65e-westus3.webapp.fabricapps.net
   staticHosting:
     enabled: true
     path: packages/frontend

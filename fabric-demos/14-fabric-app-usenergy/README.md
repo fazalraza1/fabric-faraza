@@ -64,6 +64,7 @@ Choose one Bronze path for a refresh. Do not run both against the same batch.
 - Fuel mix and fuel-intensity analysis.
 - Supply-balance proxy, month-over-month change, state ranking, and data completeness.
 - Protected Fabric hosting with Microsoft Entra authentication.
+- CSP-safe charts using `EmbeddableVegaVisual`, without requiring `unsafe-eval` in Fabric.
 - Honest configuration, loading, empty, and error states with no synthetic-value fallback.
 
 ## Repository layout
