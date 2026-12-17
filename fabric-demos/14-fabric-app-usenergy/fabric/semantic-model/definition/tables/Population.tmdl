@@ -1,0 +1,42 @@
+/// gold.fact_population; grain: state_code, estimate_year, vintage. UNBOUND authoring template.
+table 'Population'
+
+	column state_code
+		dataType: string
+		sourceColumn: state_code
+		summarizeBy: none
+		isHidden
+
+	column estimate_year
+		dataType: int64
+		sourceColumn: estimate_year
+		summarizeBy: none
+
+	column vintage
+		dataType: string
+		sourceColumn: vintage
+		summarizeBy: none
+
+	column population
+		dataType: int64
+		sourceColumn: population
+		summarizeBy: none
+		isHidden
+
+	column source_url
+		dataType: string
+		sourceColumn: source_url
+		summarizeBy: none
+		isHidden
+
+	column batch_id
+		dataType: string
+		sourceColumn: batch_id
+		summarizeBy: none
+		isHidden
+
+	column ingested_at_utc
+		dataType: dateTime
+		sourceColumn: ingested_at_utc
+		summarizeBy: none
+		isHidden

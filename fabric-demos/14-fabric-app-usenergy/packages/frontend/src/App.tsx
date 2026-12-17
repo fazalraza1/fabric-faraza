@@ -7,18 +7,16 @@ import {
   Flame,
   MapPinned,
   Menu,
+  MessageCircle,
   Moon,
+  Network,
   PlugZap,
   Sun,
   TrendingUp,
   X,
   Zap,
 } from 'lucide-react';
-import {
-  EmbeddableVegaVisual,
-  useCssTheme,
-  type VisualizationSpec,
-} from '@microsoft/fabric-visuals/embeddable';
+import { EmbeddableVegaVisual as VegaVisual, useCssTheme, type VisualizationSpec } from '@microsoft/fabric-visuals/embeddable';
 import type { DataTable } from '@microsoft/fabric-visuals-core';
 
 import { useTheme } from '@/hooks/theme.context';
@@ -29,6 +27,8 @@ import type {
 } from '@/lib/energy-model';
 import { getProviderSetupState } from '@/lib/energy-provider';
 import { energyProviderRegistration } from '@/lib/energy-provider.registration';
+import type { EnergySelection } from '@/lib/energy-integrations';
+import { AskEnergy, BusinessContext, LearningCenter, PowerBIExperience } from '@/components/energy-experiences';
 
 const navigation: { id: ExplorerPage; label: string; icon: typeof Activity }[] = [
   { id: 'national', label: 'National overview', icon: Zap },
@@ -36,7 +36,11 @@ const navigation: { id: ExplorerPage; label: string; icon: typeof Activity }[] =
   { id: 'comparison', label: 'State comparison', icon: BarChart3 },
   { id: 'state', label: 'State detail', icon: MapPinned },
   { id: 'fuel', label: 'Fuel detail', icon: Flame },
+  { id: 'powerbi', label: 'Power BI analytics', icon: BarChart3 },
+  { id: 'context', label: 'Business context', icon: Network },
+  { id: 'ask', label: 'Ask Energy', icon: MessageCircle },
   { id: 'methodology', label: 'Methodology & quality', icon: BookOpenCheck },
+  { id: 'learn', label: 'Learning center', icon: BookOpenCheck },
 ];
 
 const trendSpec: VisualizationSpec = {
@@ -115,12 +119,33 @@ function App() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<EnergySnapshot | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [selection, setSelection] = useState<EnergySelection>({ period: '', stateCode: '', fuelCode: '' });
   const [loading, setLoading] = useState(
     () => getProviderSetupState(energyProviderRegistration).configured,
   );
   const { isDark, toggleTheme } = useTheme();
   const visualTheme = useCssTheme();
   const setup = getProviderSetupState(energyProviderRegistration);
+  const periods = useMemo(
+    () => [...new Set(snapshot?.nationalMonthSummary.map((row) => row.period) ?? [])].sort(),
+    [snapshot],
+  );
+  const states = useMemo(
+    () => [...new Map(snapshot?.stateMonthElectricity.map((row) => [row.stateCode, row]) ?? []).values()]
+      .sort((a, b) => a.stateName.localeCompare(b.stateName)),
+    [snapshot],
+  );
+  const fuels = useMemo(
+    () => [...new Map(snapshot?.stateMonthEnergy.map((row) => [row.fuelCode, row]) ?? []).values()]
+      .sort((a, b) => a.fuelName.localeCompare(b.fuelName)),
+    [snapshot],
+  );
+  const activeSelection: EnergySelection = {
+    period: periods.includes(selection.period) ? selection.period : periods.at(-1) ?? '',
+    stateCode: states.some((row) => row.stateCode === selection.stateCode) ? selection.stateCode : states[0]?.stateCode ?? '',
+    fuelCode: fuels.some((row) => row.fuelCode === selection.fuelCode) ? selection.fuelCode : fuels[0]?.fuelCode ?? '',
+  };
+  const dataPage = ['national', 'trends', 'comparison', 'state', 'fuel'].includes(page);
 
   useEffect(() => {
     if (!setup.configured || !energyProviderRegistration.provider) return;
@@ -150,7 +175,7 @@ function App() {
     <div className="min-h-screen bg-background text-foreground">
       <div className="flex min-h-screen">
         <aside
-          className={`${mobileOpen ? 'flex' : 'hidden'} fixed inset-0 z-30 w-full flex-col border-r border-border bg-card p-500 md:static md:flex md:w-72`}
+          className={`${mobileOpen ? 'flex' : 'hidden'} fixed inset-0 z-30 w-full flex-col overflow-y-auto border-r border-border bg-card p-500 md:static md:flex md:w-72`}
         >
           <div className="flex items-start justify-between gap-300">
             <button type="button" className="text-left" onClick={() => setPage('national')}>
@@ -159,7 +184,7 @@ function App() {
                 <span className="text-200 font-bold uppercase tracking-widest">EIA + Census</span>
               </div>
               <h1 className="font-heading text-500 font-bold leading-500">
-                U.S. State Energy Explorer
+                U.S. Energy Intelligence
               </h1>
             </button>
             <button
@@ -179,6 +204,7 @@ function App() {
               <button
                 key={id}
                 type="button"
+                aria-current={page === id ? 'page' : undefined}
                 onClick={() => {
                   setPage(id);
                   setMobileOpen(false);
@@ -213,7 +239,7 @@ function App() {
               </button>
               <div>
                 <p className="text-200 font-semibold uppercase tracking-widest text-primary">
-                  Live Gold-data architecture
+                  Governed data · connected experiences
                 </p>
                 <h2 className="text-400 font-semibold">{currentLabel}</h2>
               </div>
@@ -229,19 +255,35 @@ function App() {
           </header>
 
           <div className="mx-auto max-w-7xl p-400 md:p-700">
-            {loadError && <ErrorState message={loadError} />}
-            {loading && <LoadingState />}
-            {!loading && page !== 'methodology' && !snapshot && (
+            {(dataPage || page === 'context') && loadError && <ErrorState message={loadError} />}
+            {(dataPage || page === 'context') && loading && <LoadingState />}
+            {!loading && dataPage && !snapshot && !loadError && (
               <ConfigurationState setup={setup} />
             )}
-            {!loading && snapshot && page !== 'methodology' && (
+            {!loading && snapshot && dataPage && (
               <ExplorerPageView
                 page={page}
                 snapshot={snapshot}
                 visualTheme={visualTheme}
+                periods={periods}
+                states={states}
+                fuels={fuels}
+                selection={activeSelection}
+                onSelection={setSelection}
               />
             )}
             {page === 'methodology' && <Methodology snapshot={snapshot} />}
+            {(page === 'context' || page === 'ask') && snapshot && (
+              <FilterBar page="fuel" periods={periods} states={states} fuels={fuels}
+                period={activeSelection.period} stateCode={activeSelection.stateCode} fuelCode={activeSelection.fuelCode}
+                onPeriod={(period) => setSelection({ ...activeSelection, period })}
+                onState={(stateCode) => setSelection({ ...activeSelection, stateCode })}
+                onFuel={(fuelCode) => setSelection({ ...activeSelection, fuelCode })} />
+            )}
+            {page === 'powerbi' && <PowerBIExperience />}
+            {page === 'context' && <BusinessContext snapshot={snapshot} selection={activeSelection} onExplore={setPage} />}
+            {page === 'ask' && <AskEnergy selection={activeSelection} />}
+            {page === 'learn' && <LearningCenter onNavigate={setPage} />}
           </div>
         </main>
       </div>
@@ -253,30 +295,22 @@ function ExplorerPageView({
   page,
   snapshot,
   visualTheme,
+  periods,
+  states,
+  fuels,
+  selection,
+  onSelection,
 }: {
   page: ExplorerPage;
   snapshot: EnergySnapshot;
   visualTheme: ReturnType<typeof useCssTheme>;
+  periods: string[];
+  states: StateMonthElectricity[];
+  fuels: EnergySnapshot['stateMonthEnergy'];
+  selection: EnergySelection;
+  onSelection: (selection: EnergySelection) => void;
 }) {
-  const periods = useMemo(
-    () => [...new Set(snapshot.nationalMonthSummary.map((row) => row.period))].sort(),
-    [snapshot],
-  );
-  const states = useMemo(
-    () =>
-      [...new Map(snapshot.stateMonthElectricity.map((row) => [row.stateCode, row])).values()]
-        .sort((a, b) => a.stateName.localeCompare(b.stateName)),
-    [snapshot],
-  );
-  const fuels = useMemo(
-    () =>
-      [...new Map(snapshot.stateMonthEnergy.map((row) => [row.fuelCode, row])).values()]
-        .sort((a, b) => a.fuelName.localeCompare(b.fuelName)),
-    [snapshot],
-  );
-  const [period, setPeriod] = useState(periods.at(-1) ?? '');
-  const [stateCode, setStateCode] = useState(states[0]?.stateCode ?? '');
-  const [fuelCode, setFuelCode] = useState(fuels[0]?.fuelCode ?? '');
+  const { period, stateCode, fuelCode } = selection;
 
   const filters = (
     <FilterBar
@@ -287,9 +321,9 @@ function ExplorerPageView({
       states={states}
       fuelCode={fuelCode}
       fuels={fuels}
-      onPeriod={setPeriod}
-      onState={setStateCode}
-      onFuel={setFuelCode}
+      onPeriod={(value) => onSelection({ ...selection, period: value })}
+      onState={(value) => onSelection({ ...selection, stateCode: value })}
+      onFuel={(value) => onSelection({ ...selection, fuelCode: value })}
     />
   );
 
@@ -357,7 +391,7 @@ function ExplorerPageView({
             detail="MWh, with month-over-month change in the tooltip."
           />
           <div className="h-96">
-            <EmbeddableVegaVisual
+            <VegaVisual
               spec={trendSpec}
               data={table}
               theme={visualTheme}
@@ -388,7 +422,7 @@ function ExplorerPageView({
                 detail="Compare every reporting jurisdiction on a common scale."
               />
               <div className="h-[36rem]">
-                <EmbeddableVegaVisual
+                <VegaVisual
                   spec={stateComparisonSpec}
                   data={stateComparisonTable(rows)}
                   theme={visualTheme}
@@ -441,7 +475,7 @@ function ExplorerPageView({
         <article className="rounded-2xl border border-border bg-card p-400">
           <CardHeading title="Selected state generation mix" detail="MWh by EIA energy source." />
           <div className="h-96">
-            <EmbeddableVegaVisual
+            <VegaVisual
               spec={fuelSpec}
               data={fuelTable(stateFuelRows)}
               theme={visualTheme}
@@ -482,7 +516,7 @@ function ConfigurationState({
       <PageHeading
         eyebrow="Honest setup state"
         title="Connect the curated Lakehouse before exploring"
-        description="Connector identifiers are intentionally absent. The app will not replace unavailable public data with demo numbers."
+        description="A verified connector and typed adapter are required. The app will not replace unavailable public data with demo numbers."
       />
       <article className="overflow-hidden rounded-2xl border border-primary/30 bg-card">
         <div className="grid gap-500 p-500 lg:grid-cols-[auto_1fr]">
@@ -555,6 +589,9 @@ function Methodology({ snapshot }: { snapshot: EnergySnapshot | null }) {
             <li>• Duplicate natural keys and negative reported values fail validation.</li>
             <li>• Suppressed and missing values remain null with a value-status flag.</li>
             <li>• The reporting window is the latest eight periods common to both EIA datasets.</li>
+            <li>• Population reference: {snapshot?.statePopulation.length
+              ? [...new Set(snapshot.statePopulation.map((row) => `estimate ${row.estimateYear}, vintage ${row.vintage}`))].join('; ')
+              : 'not loaded; no vintage is assumed'}.</li>
             <li>• Incomplete months are recorded in Gold freshness and block a “complete” status.</li>
           </ul>
           {snapshot ? <FreshnessStrip rows={snapshot.dataFreshness} /> : <SourceBadge />}
@@ -671,14 +708,14 @@ function FreshnessStrip({ rows }: { rows: EnergySnapshot['dataFreshness'] }) {
 function StatusBadge({ configured }: { configured: boolean }) {
   return (
     <div className={`mt-400 rounded-xl border p-300 ${configured ? 'border-primary/30 bg-primary/5' : 'border-warning/40 bg-warning/5'}`}>
-      <p className="text-200 font-semibold">{configured ? 'GOLD DATA CONNECTED' : 'CONFIGURATION REQUIRED'}</p>
-      <p className="mt-100 text-200 text-muted-foreground">{configured ? 'Live Lakehouse SQL endpoint' : 'No sample values displayed'}</p>
+      <p className="text-200 font-semibold">{configured ? 'GOLD CONNECTOR CONFIGURED' : 'CONFIGURATION REQUIRED'}</p>
+      <p className="mt-100 text-200 text-muted-foreground">{configured ? 'Data availability checked on load' : 'No sample values displayed'}</p>
     </div>
   );
 }
 
 function SourceBadge() {
-  return <span className="ml-auto rounded-full border border-border bg-muted px-300 py-200 text-200 text-muted-foreground">EIA Open Data v2 · Census PEP Vintage 2025</span>;
+  return <span className="ml-auto rounded-full border border-border bg-muted px-300 py-200 text-200 text-muted-foreground">EIA Open Data v2 · Census PEP (see population vintage)</span>;
 }
 
 function PageHeading({ eyebrow, title, description }: { eyebrow: string; title: string; description: string }) {

@@ -94,4 +94,8 @@ export type ExplorerPage =
   | 'comparison'
   | 'state'
   | 'fuel'
-  | 'methodology';
+  | 'methodology'
+  | 'powerbi'
+  | 'context'
+  | 'ask'
+  | 'learn';

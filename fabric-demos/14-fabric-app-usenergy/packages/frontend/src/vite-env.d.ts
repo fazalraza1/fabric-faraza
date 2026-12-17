@@ -1,6 +1,9 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
+  readonly VITE_ENERGY_POWERBI_EMBED_URL?: string;
+  readonly VITE_ENERGY_POWERBI_DASHBOARD_URL?: string;
+  readonly VITE_ENERGY_DATA_AGENT_URL?: string;
   /** Rayfin API base URL (e.g. http://localhost:5168). */
   readonly VITE_RAYFIN_API_URL?: string;
   /** Rayfin publishable key (pk-...). */

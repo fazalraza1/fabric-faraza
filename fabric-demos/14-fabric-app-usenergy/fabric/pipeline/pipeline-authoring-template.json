@@ -1,0 +1,51 @@
+{
+  "status": "AUTHORING_PLAN_NOT_A_FABRIC_PIPELINE_DEFINITION_OR_API_PAYLOAD",
+  "description": "Recreate in Fabric UI and export its verified definition only after approval.",
+  "profiles": {
+    "direct_api": "01_bronze_ingest.ipynb",
+    "azure_landing": "01a_bronze_from_azure_landing.ipynb"
+  },
+  "choose_exactly_one_profile": true,
+  "activities": [
+    {
+      "name": "Bronze",
+      "notebook": "${selected_profile}",
+      "depends_on": []
+    },
+    {
+      "name": "Silver",
+      "notebook": "02_silver_normalize.ipynb",
+      "depends_on": [
+        "Bronze"
+      ]
+    },
+    {
+      "name": "GoldServing",
+      "notebook": "03_gold_energy_explorer.ipynb",
+      "depends_on": [
+        "Silver"
+      ]
+    },
+    {
+      "name": "AnalyticalStar",
+      "notebook": "04_gold_star_schema.ipynb",
+      "depends_on": [
+        "GoldServing"
+      ]
+    }
+  ],
+  "dependency_condition": "Succeeded",
+  "parameters": {
+    "environment": "dev",
+    "census_vintage": "2021",
+    "census_estimate_year": null,
+    "census_dataset": "pep/population",
+    "publish_star_schema": false
+  },
+  "constraints": [
+    "No schedule, remote IDs, credentials, connection binding, or remote writes in this asset.",
+    "Maximum one active run; no source mutation during Silver/Gold/star processing.",
+    "Set timeout/retry/identity using the verified Fabric UI; do not blindly retry Bronze append.",
+    "Do not refresh a semantic model unless every publication succeeds."
+  ]
+}

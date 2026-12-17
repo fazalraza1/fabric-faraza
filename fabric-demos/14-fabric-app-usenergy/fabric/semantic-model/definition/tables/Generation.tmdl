@@ -1,0 +1,124 @@
+/// gold.fact_generation; grain: month_key, state_code, fuel_code. UNBOUND authoring template.
+table 'Generation'
+
+	measure 'Net Generation MWh' = SUM('Generation'[generation_mwh])
+		formatString: #,##0.00
+
+	measure 'Retail Sales MWh' = SUM('Retail Sales'[retail_sales_mwh])
+		formatString: #,##0.00
+
+	measure 'Population Snapshot' = IF(HASONEVALUE('Population'[estimate_year]) && HASONEVALUE('Population'[vintage]), SUM('Population'[population]))
+		formatString: #,##0
+
+	measure 'Retail kWh per Resident' = DIVIDE([Retail Sales MWh] * 1000, [Population Snapshot])
+		formatString: #,##0.00
+
+	measure 'Generation MWh per 1000 Residents' = DIVIDE([Net Generation MWh] * 1000, [Population Snapshot])
+		formatString: #,##0.00
+
+	measure 'Supply Balance Proxy' = IF([Retail Sales MWh] > 0, DIVIDE([Net Generation MWh], [Retail Sales MWh]))
+		formatString: 0.000
+
+	measure 'Renewable MWh' = CALCULATE([Net Generation MWh], KEEPFILTERS('Fuel'[is_renewable] = TRUE()))
+		formatString: #,##0.00
+
+	measure 'Noncombustion MWh' = CALCULATE([Net Generation MWh], KEEPFILTERS('Fuel'[is_noncombustion] = TRUE()))
+		formatString: #,##0.00
+
+	measure 'Fossil MWh' = CALCULATE([Net Generation MWh], KEEPFILTERS('Fuel'[is_fossil] = TRUE()))
+		formatString: #,##0.00
+
+	measure 'Pumped Storage Net MWh' = CALCULATE([Net Generation MWh], KEEPFILTERS('Fuel'[is_storage] = TRUE()))
+		formatString: #,##0.00
+
+	measure 'All Fuel Net Generation MWh' = CALCULATE([Net Generation MWh], REMOVEFILTERS('Fuel'))
+		formatString: #,##0.00
+
+	measure 'Generation Mix Share' = IF([All Fuel Net Generation MWh] > 0, DIVIDE([Net Generation MWh], [All Fuel Net Generation MWh]))
+		formatString: 0.00%
+
+	measure 'Renewable Share' = IF([All Fuel Net Generation MWh] > 0, DIVIDE([Renewable MWh], [All Fuel Net Generation MWh]))
+		formatString: 0.00%
+
+	measure 'Noncombustion Share' = IF([All Fuel Net Generation MWh] > 0, DIVIDE([Noncombustion MWh], [All Fuel Net Generation MWh]))
+		formatString: 0.00%
+
+	measure 'Fossil Share' = IF([All Fuel Net Generation MWh] > 0, DIVIDE([Fossil MWh], [All Fuel Net Generation MWh]))
+		formatString: 0.00%
+
+	measure 'Combustible Input MMBtu' = CALCULATE(SUM('Generation'[consumption_mmbtu]), KEEPFILTERS('Fuel'[is_combustible] = TRUE()), KEEPFILTERS('Generation'[generation_mwh] > 0), KEEPFILTERS(NOT ISBLANK('Generation'[consumption_mmbtu])))
+		formatString: #,##0.00
+
+	measure 'Matched Combustible Generation MWh' = CALCULATE([Net Generation MWh], KEEPFILTERS('Fuel'[is_combustible] = TRUE()), KEEPFILTERS('Generation'[generation_mwh] > 0), KEEPFILTERS(NOT ISBLANK('Generation'[consumption_mmbtu])))
+		formatString: #,##0.00
+
+	measure 'Combustible Intensity MMBtu per MWh' = DIVIDE([Combustible Input MMBtu], [Matched Combustible Generation MWh])
+		formatString: 0.000
+
+	measure 'Retail Previous Month MWh' = VAR _month = SELECTEDVALUE('Month'[month_start]) RETURN IF(NOT ISBLANK(_month), CALCULATE([Retail Sales MWh], REMOVEFILTERS('Month'), 'Month'[month_start] = EDATE(_month, -1)))
+		formatString: #,##0.00
+
+	measure 'Retail Month over Month' = VAR _previous = [Retail Previous Month MWh] RETURN IF(HASONEVALUE('Month'[month_start]) && _previous > 0, DIVIDE([Retail Sales MWh] - _previous, _previous))
+		formatString: 0.00%
+
+	measure 'Retail Trailing 3 Month Average MWh' = VAR _month = SELECTEDVALUE('Month'[month_start]) VAR _window = FILTER(ALL('Month'), 'Month'[month_start] <= _month && 'Month'[month_start] > EDATE(_month, -3)) RETURN IF(NOT ISBLANK(_month) && COUNTROWS(_window) = 3, DIVIDE(CALCULATE([Retail Sales MWh], REMOVEFILTERS('Month'), _window), 3))
+		formatString: #,##0.00
+
+	column month_key
+		dataType: int64
+		sourceColumn: month_key
+		summarizeBy: none
+		isHidden
+
+	column state_code
+		dataType: string
+		sourceColumn: state_code
+		summarizeBy: none
+		isHidden
+
+	column fuel_code
+		dataType: string
+		sourceColumn: fuel_code
+		summarizeBy: none
+		isHidden
+
+	column generation_mwh
+		dataType: double
+		sourceColumn: generation_mwh
+		summarizeBy: none
+		isHidden
+
+	column consumption_mmbtu
+		dataType: double
+		sourceColumn: consumption_mmbtu
+		summarizeBy: none
+		isHidden
+
+	column generation_status
+		dataType: string
+		sourceColumn: generation_status
+		summarizeBy: none
+
+	column source_units_json
+		dataType: string
+		sourceColumn: source_units_json
+		summarizeBy: none
+		isHidden
+
+	column source_url
+		dataType: string
+		sourceColumn: source_url
+		summarizeBy: none
+		isHidden
+
+	column batch_id
+		dataType: string
+		sourceColumn: batch_id
+		summarizeBy: none
+		isHidden
+
+	column ingested_at_utc
+		dataType: dateTime
+		sourceColumn: ingested_at_utc
+		summarizeBy: none
+		isHidden

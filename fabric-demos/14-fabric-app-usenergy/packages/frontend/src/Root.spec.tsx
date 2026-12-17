@@ -1,9 +1,13 @@
 import type { OpaqueSession } from '@microsoft/rayfin-auth';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Root } from './Root';
 import type { AuthConfig, IAuthService } from './services/rayfin-auth.service';
+
+vi.mock('./lib/energy-provider.registration', () => ({
+  energyProviderRegistration: { connectorAlias: null, provider: null },
+}));
 
 vi.mock('./Welcome.activity', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./Welcome.activity')>();
@@ -51,6 +55,24 @@ describe('protected app content with standalone sign-in', () => {
       screen.queryByRole('heading', { name: 'Connect the curated Lakehouse before exploring' })
     ).toBeNull();
     expect(screen.getByText('Connecting to Fabric…')).toBeVisible();
+  });
+
+  it('settles a stalled session resolution without exposing content or accepting a late identity', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolve: ((session: OpaqueSession) => void) | undefined;
+      const auth = service();
+      auth.resolveSession = vi.fn(() => new Promise<OpaqueSession>((done) => { resolve = done; }));
+      render(<Root rayfinAuthService={auth} />);
+      await act(async () => { vi.advanceTimersByTime(30_001); });
+      expect(screen.getByRole('alert')).toHaveTextContent('Session resolution timed out');
+      expect(screen.getByRole('button', { name: 'Try Sign in with Microsoft' })).toBeVisible();
+      await act(async () => resolve?.(authenticated));
+      expect(screen.queryByRole('button', { name: 'Power BI analytics' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Ask Energy' })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('offers sign-in outside the portal without rendering protected content', async () => {
@@ -139,6 +161,7 @@ describe('protected app content with standalone sign-in', () => {
     expect(
       await screen.findByRole('heading', { name: 'Connect the curated Lakehouse before exploring' })
     ).toBeVisible();
+    await waitFor(() => expect(auth.onSessionChange).toHaveBeenCalled());
     await act(async () => notify?.(null));
     expect(
       await screen.findByRole('button', { name: 'Sign in with Microsoft' })

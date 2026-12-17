@@ -1,0 +1,41 @@
+relationship Generation_Month_month_key
+	fromColumn: 'Generation'.month_key
+	toColumn: 'Month'.month_key
+	fromCardinality: many
+	toCardinality: one
+	crossFilteringBehavior: oneDirection
+
+relationship Generation_State_state_code
+	fromColumn: 'Generation'.state_code
+	toColumn: 'State'.state_code
+	fromCardinality: many
+	toCardinality: one
+	crossFilteringBehavior: oneDirection
+
+relationship Generation_Fuel_fuel_code
+	fromColumn: 'Generation'.fuel_code
+	toColumn: 'Fuel'.fuel_code
+	fromCardinality: many
+	toCardinality: one
+	crossFilteringBehavior: oneDirection
+
+relationship RetailSales_Month_month_key
+	fromColumn: 'Retail Sales'.month_key
+	toColumn: 'Month'.month_key
+	fromCardinality: many
+	toCardinality: one
+	crossFilteringBehavior: oneDirection
+
+relationship RetailSales_State_state_code
+	fromColumn: 'Retail Sales'.state_code
+	toColumn: 'State'.state_code
+	fromCardinality: many
+	toCardinality: one
+	crossFilteringBehavior: oneDirection
+
+relationship Population_State_state_code
+	fromColumn: 'Population'.state_code
+	toColumn: 'State'.state_code
+	fromCardinality: many
+	toCardinality: one
+	crossFilteringBehavior: oneDirection

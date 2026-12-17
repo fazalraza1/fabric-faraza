@@ -55,6 +55,10 @@ html[data-theme="dark"] {
 
 @custom-variant dark (&:is(.dark *));
 
+.energy-report-frame {
+  min-height: 65vh;
+}
+
 /* Bridged tokens — kept in `@theme static` so the CSS vars are always
    emitted, not tree-shaken when no Tailwind utility consumes them.
    Required because <VegaVisual> and <DataGrid> read these at runtime via
