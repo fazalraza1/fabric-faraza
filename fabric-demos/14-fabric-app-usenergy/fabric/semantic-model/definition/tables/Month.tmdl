@@ -1,0 +1,28 @@
+/// gold.dim_month; grain: month_key. UNBOUND authoring template.
+table 'Month'
+
+	column month_key
+		dataType: int64
+		sourceColumn: month_key
+		summarizeBy: none
+		isHidden
+
+	column period
+		dataType: string
+		sourceColumn: period
+		summarizeBy: none
+
+	column month_start
+		dataType: dateTime
+		sourceColumn: month_start
+		summarizeBy: none
+
+	column year
+		dataType: int64
+		sourceColumn: year
+		summarizeBy: none
+
+	column month_number
+		dataType: int64
+		sourceColumn: month_number
+		summarizeBy: none

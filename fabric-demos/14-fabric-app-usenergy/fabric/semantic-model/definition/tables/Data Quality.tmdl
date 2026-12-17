@@ -1,0 +1,67 @@
+/// gold.gold_data_freshness; grain: dataset_name. UNBOUND authoring template. Disconnected dataset-level snapshot; not a pipeline/Spark health signal.
+table 'Data Quality'
+
+	measure 'Source Dataset Count' = COALESCE(DISTINCTCOUNT('Data Quality'[dataset_name]), 0)
+		formatString: #,##0
+
+	measure 'Incomplete Dataset Count' = CALCULATE([Source Dataset Count], KEEPFILTERS('Data Quality'[status] <> "complete"))
+		formatString: #,##0
+
+	measure 'Latest Retrieval UTC' = MAX('Data Quality'[retrieved_at_utc])
+		formatString: yyyy-MM-dd HH:mm:ss "UTC"
+
+	column dataset_name
+		dataType: string
+		sourceColumn: dataset_name
+		summarizeBy: none
+
+	column source
+		dataType: string
+		sourceColumn: source
+		summarizeBy: none
+
+	column latest_available_period
+		dataType: string
+		sourceColumn: latest_available_period
+		summarizeBy: none
+
+	column latest_selected_period
+		dataType: string
+		sourceColumn: latest_selected_period
+		summarizeBy: none
+
+	column earliest_selected_period
+		dataType: string
+		sourceColumn: earliest_selected_period
+		summarizeBy: none
+
+	column retrieved_at_utc
+		dataType: dateTime
+		sourceColumn: retrieved_at_utc
+		summarizeBy: none
+		isHidden
+
+	column expected_jurisdictions
+		dataType: int64
+		sourceColumn: expected_jurisdictions
+		summarizeBy: none
+
+	column actual_jurisdictions
+		dataType: int64
+		sourceColumn: actual_jurisdictions
+		summarizeBy: none
+
+	column completeness_pct
+		dataType: double
+		sourceColumn: completeness_pct
+		summarizeBy: none
+
+	column status
+		dataType: string
+		sourceColumn: status
+		summarizeBy: none
+
+	column notes
+		dataType: string
+		sourceColumn: notes
+		summarizeBy: none

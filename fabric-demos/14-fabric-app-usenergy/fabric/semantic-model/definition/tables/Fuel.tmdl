@@ -1,0 +1,48 @@
+/// gold.dim_fuel; grain: fuel_code. UNBOUND authoring template.
+table 'Fuel'
+
+	column fuel_code
+		dataType: string
+		sourceColumn: fuel_code
+		summarizeBy: none
+		isHidden
+
+	column fuel_name
+		dataType: string
+		sourceColumn: fuel_name
+		summarizeBy: none
+
+	column fuel_group
+		dataType: string
+		sourceColumn: fuel_group
+		summarizeBy: none
+
+	column is_renewable
+		dataType: boolean
+		sourceColumn: is_renewable
+		summarizeBy: none
+
+	column is_noncombustion
+		dataType: boolean
+		sourceColumn: is_noncombustion
+		summarizeBy: none
+
+	column is_fossil
+		dataType: boolean
+		sourceColumn: is_fossil
+		summarizeBy: none
+
+	column is_combustible
+		dataType: boolean
+		sourceColumn: is_combustible
+		summarizeBy: none
+
+	column is_storage
+		dataType: boolean
+		sourceColumn: is_storage
+		summarizeBy: none
+
+	column classification_version
+		dataType: string
+		sourceColumn: classification_version
+		summarizeBy: none

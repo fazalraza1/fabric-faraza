@@ -1,0 +1,12 @@
+model Model
+	culture: en-US
+	sourceQueryCulture: en-US
+	discourageImplicitMeasures
+
+ref table 'State'
+ref table 'Month'
+ref table 'Fuel'
+ref table 'Generation'
+ref table 'Retail Sales'
+ref table 'Population'
+ref table 'Data Quality'

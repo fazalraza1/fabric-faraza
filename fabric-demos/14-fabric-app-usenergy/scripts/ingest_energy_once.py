@@ -28,6 +28,76 @@ PAGE_SIZE = 5000
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 
 
+def census_configuration(vintage="2021", estimate_year=None, dataset="pep/population"):
+    """Explicit PEP configuration; no automatic move to an unverified dataset."""
+    import re
+    from datetime import date
+
+    vintage = str(vintage)
+    year = str(estimate_year if estimate_year is not None else vintage)
+    if not all(re.fullmatch(r"20\d{2}", value) for value in (vintage, year)):
+        raise ValueError("Census vintage and estimate year must be four-digit 20xx years.")
+    if not 2000 <= int(year) <= int(vintage) <= date.today().year:
+        raise ValueError("Require 2000 <= estimate year <= vintage <= current year.")
+    if not isinstance(dataset, str) or not re.fullmatch(r"[a-z][a-z0-9-]*(/[a-z][a-z0-9-]*)*", dataset):
+        raise ValueError("Census dataset must be a relative dataset path, e.g. pep/population.")
+    return {
+        "vintage": vintage,
+        "estimate_year": int(year),
+        "dataset": dataset,
+        "url": f"https://api.census.gov/data/{vintage}/{dataset}",
+        "variable": f"POP_{year}",
+        "dataset_name": f"census_population_vintage_{vintage}",
+    }
+
+
+def validate_census_metadata(config, payload):
+    """Verify the requested year/variable against the actual dataset before ingestion."""
+    variables = payload.get("variables", {}) if isinstance(payload, dict) else {}
+    variable = variables.get(config["variable"], {}) if isinstance(variables, dict) else {}
+    if not isinstance(variable, dict):
+        variable = {}
+    label = variable.get("label", "")
+    if (
+        variable.get("predicateType") != "int"
+        or not isinstance(label, str)
+        or "population" not in label.lower()
+        or str(config["estimate_year"]) not in label
+    ):
+        raise RuntimeError(
+            f"Census metadata does not verify {config['variable']} as population "
+            f"for {config['estimate_year']}. Do not silently substitute another dataset."
+        )
+
+
+def validate_census_payload(config, payload):
+    """Return exactly the 50 states and DC, with positive integer population."""
+    if not isinstance(payload, list) or len(payload) < 2:
+        raise RuntimeError("Census Population Estimates API returned no state rows.")
+    headers = payload[0]
+    required = {"NAME", "state", config["variable"]}
+    if (
+        not isinstance(headers, list) or not all(isinstance(header, str) for header in headers)
+        or len(set(headers)) != len(headers) or not required.issubset(headers)
+    ):
+        raise RuntimeError("Census response has missing or duplicate required headers.")
+    rows = []
+    expected = set("01 02 04 05 06 08 09 10 11 12 13 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 44 45 46 47 48 49 50 51 53 54 55 56".split())
+    for values in payload[1:]:
+        if not isinstance(values, list) or len(values) != len(headers):
+            raise RuntimeError("Census response contains a malformed row.")
+        row = dict(zip(headers, values))
+        if row["state"] == "72":
+            continue
+        value = str(row[config["variable"]])
+        if not value.isascii() or not value.isdecimal() or int(value) <= 0:
+            raise RuntimeError("Census population must be a positive integer.")
+        rows.append(row)
+    if len(rows) != 51 or {row["state"] for row in rows} != expected:
+        raise RuntimeError("Census response must contain each of the 50 states and DC exactly once.")
+    return rows
+
+
 def _az(*arguments: str) -> str:
     executable = shutil.which("az") or shutil.which("az.cmd") or shutil.which("az.exe")
     if not executable:
@@ -209,7 +279,12 @@ def _record_base(
 def _collect_records(
     eia_key: str,
     census_key: str,
+    census_config: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    config = census_configuration(**{
+        key: census_config[key] for key in ("vintage", "estimate_year", "dataset")
+    }) if census_config is not None else census_configuration()
+    validate_census_metadata(config, _json_get(config["url"] + "/variables.json", []))
     common_end = min(
         _metadata_end_period(EIA_OPERATIONAL_ROUTE, eia_key),
         _metadata_end_period(EIA_RETAIL_ROUTE, eia_key),
@@ -237,28 +312,14 @@ def _collect_records(
     )
 
     census_payload = _json_get(
-        CENSUS_URL,
+        config["url"],
         [
-            ("get", f"NAME,{CENSUS_VARIABLE}"),
+            ("get", f"NAME,{config['variable']}"),
             ("for", "state:*"),
             ("key", census_key),
         ],
     )
-    if not isinstance(census_payload, list) or len(census_payload) < 2:
-        raise RuntimeError("Census Population Estimates API returned no state rows.")
-    headers = census_payload[0]
-    if CENSUS_VARIABLE not in headers:
-        raise RuntimeError(f"Census response does not contain {CENSUS_VARIABLE}.")
-    census_rows = [
-        dict(zip(headers, row))
-        for row in census_payload[1:]
-        if dict(zip(headers, row)).get("state") != "72"
-    ]
-    if len(census_rows) != 51:
-        raise RuntimeError(
-            f"Census returned {len(census_rows)} state/DC rows after excluding Puerto Rico; "
-            "expected 51."
-        )
+    census_rows = validate_census_payload(config, census_payload)
 
     for name, rows in {"operational": operational_rows, "retail_sales": retail_rows}.items():
         missing = sorted(set(selected_periods) - {str(row.get("period")) for row in rows})
@@ -322,10 +383,10 @@ def _collect_records(
 
     for row in census_rows:
         record = _record_base(
-            f"census_population_vintage_{CENSUS_VINTAGE}",
-            CENSUS_URL,
-            {CENSUS_VARIABLE: "persons"},
-            {"vintage": CENSUS_VINTAGE, "variable": CENSUS_VARIABLE},
+            config["dataset_name"],
+            config["url"],
+            {config["variable"]: "persons"},
+            config,
             batch_id,
             retrieved_at,
         )
@@ -333,7 +394,7 @@ def _collect_records(
             {
                 "state_name_raw": _text(row.get("NAME")),
                 "state_fips_raw": _text(row.get("state")),
-                "population_raw": _text(row.get(CENSUS_VARIABLE)),
+                "population_raw": _text(row.get(config["variable"])),
             }
         )
         records.append(record)
@@ -341,6 +402,7 @@ def _collect_records(
     manifest = {
         "batch_id": batch_id,
         "retrieved_at_utc": retrieved_at.isoformat(),
+        "census_config": config,
         "selected_periods": selected_periods,
         "row_counts": {
             "operational": len(operational_rows),
@@ -441,11 +503,15 @@ def _parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--eia-secret-name", default="eia-api-key")
     parser.add_argument("--census-secret-name", default="census-api-key")
+    parser.add_argument("--census-vintage", default=os.getenv("USENERGY_CENSUS_VINTAGE", CENSUS_VINTAGE))
+    parser.add_argument("--census-estimate-year", default=os.getenv("USENERGY_CENSUS_ESTIMATE_YEAR"))
+    parser.add_argument("--census-dataset", default=os.getenv("USENERGY_CENSUS_DATASET", "pep/population"))
     return parser.parse_args()
 
 
 def main() -> int:
     args = _parse_args()
+    census_config = census_configuration(args.census_vintage, args.census_estimate_year, args.census_dataset)
     _az("account", "show", "--output", "none")
     eia_key = _resolve_secret(
         environment_name="EIA_API_KEY",
@@ -459,7 +525,7 @@ def main() -> int:
     )
 
     print("Fetching the latest common EIA and Census reporting window...")
-    records, manifest = _collect_records(eia_key, census_key)
+    records, manifest = _collect_records(eia_key, census_key, census_config)
     batch_path = (
         f"energy/{manifest['retrieved_at_utc'][:10].replace('-', '/')}/{manifest['batch_id']}"
     )

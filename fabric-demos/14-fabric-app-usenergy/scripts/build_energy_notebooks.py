@@ -3,7 +3,17 @@
 from __future__ import annotations
 
 import json
+import inspect
 from pathlib import Path
+
+if __package__:
+    from .ingest_energy_once import (
+        census_configuration, validate_census_metadata, validate_census_payload,
+    )
+else:
+    from ingest_energy_once import (
+        census_configuration, validate_census_metadata, validate_census_payload,
+    )
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -91,8 +101,9 @@ key_vault_url = ""  # e.g. https://<vault>.vault.azure.net/
 eia_secret_name = "eia-api-key"
 census_secret_name = "census-api-key"
 eia_base_url = "https://api.eia.gov/v2"
-census_population_url = "https://api.census.gov/data/2021/pep/population"
-census_population_variable = "POP_2021"
+census_vintage = "2021"  # Working baseline; no unverified automatic upgrade.
+census_estimate_year = None  # Defaults to vintage; must exist in dataset metadata.
+census_dataset = "pep/population"
 expected_jurisdictions = 51
 page_size = 5000
 """,
@@ -294,6 +305,9 @@ for name, rows in {
             f"{name} metadata advertised the selected window but returned no rows for {missing_periods}."
         )
 
+metadata_response = session.get(census_population_url + "/variables.json", timeout=90)
+metadata_response.raise_for_status()
+validate_census_metadata(census_config, metadata_response.json())
 census_params = {
     "get": f"NAME,{census_population_variable}",
     "for": "state:*",
@@ -302,24 +316,7 @@ census_params = {
 census_response = session.get(census_population_url, params=census_params, timeout=90)
 census_response.raise_for_status()
 census_payload = census_response.json()
-if not isinstance(census_payload, list) or len(census_payload) < 2:
-    raise RuntimeError("Census Vintage 2021 endpoint returned no state population rows.")
-headers = census_payload[0]
-if census_population_variable not in headers:
-    raise RuntimeError(
-        f"Census response does not contain {census_population_variable}; "
-        "do not substitute an older vintage silently."
-    )
-census_rows = [
-    dict(zip(headers, row))
-    for row in census_payload[1:]
-    if dict(zip(headers, row)).get("state") != "72"
-]
-if len(census_rows) != expected_jurisdictions:
-    raise RuntimeError(
-        f"Census returned {len(census_rows)} state/DC rows after excluding Puerto Rico; "
-        f"expected {expected_jurisdictions}."
-    )
+census_rows = validate_census_payload(census_config, census_payload)
 """
         ),
         code(
@@ -397,12 +394,12 @@ def retail_record(row):
 
 def census_record(row):
     return (
-        "census_population_vintage_2021", None, None, as_text(row.get("NAME")),
+        census_config["dataset_name"], None, None, as_text(row.get("NAME")),
         as_text(row.get("state")), None, None, None, None, None, None, None, None,
         None, as_text(row.get(census_population_variable)),
         None, None, None,
         census_population_url, json.dumps({census_population_variable: "persons"}),
-        json.dumps({"vintage": "2021", "variable": census_population_variable}),
+        json.dumps(census_config),
         batch_id, retrieved_at, retrieved_at.date(),
     )
 
@@ -443,7 +440,7 @@ counts = {row["dataset_name"]: row["count"] for row in bronze_df.groupBy("datase
 required = {
     "eia_electric_power_operational",
     "eia_retail_sales",
-    "census_population_vintage_2021",
+    census_config["dataset_name"],
 }
 if set(counts) != required or any(counts[name] == 0 for name in required):
     raise RuntimeError(f"Bronze validation failed; source counts: {counts}")
@@ -453,6 +450,18 @@ print({"batch_id": batch_id, "counts": counts, "selected_periods": selected_peri
 """
         ),
     ]
+)
+
+# Embed the *same* stdlib functions, so the direct notebook needs no local module upload.
+_census_helpers = "\n\n".join(inspect.getsource(fn) for fn in (
+    census_configuration, validate_census_metadata, validate_census_payload,
+))
+BRONZE["cells"][2]["source"] = lines(
+    _census_helpers
+    + '\ncensus_config = census_configuration(census_vintage, census_estimate_year, census_dataset)\n'
+    + 'census_population_url = census_config["url"]\n'
+    + 'census_population_variable = census_config["variable"]\n'
+    + "".join(BRONZE["cells"][2]["source"])
 )
 
 AZURE_BRONZE = notebook(
@@ -565,7 +574,7 @@ counts = {
 required_datasets = {
     "eia_electric_power_operational",
     "eia_retail_sales",
-    "census_population_vintage_2021",
+    manifest.get("census_config", {}).get("dataset_name", "census_population_vintage_2021"),
 }
 if set(counts) != required_datasets or any(counts[name] == 0 for name in required_datasets):
     raise RuntimeError(f"Azure Bronze validation failed; source counts: {counts}")
@@ -743,13 +752,17 @@ retail = (
 )
 
 population = (
-    raw.where(F.col("dataset_name") == "census_population_vintage_2021")
+    raw.where(F.col("dataset_name").rlike("^census_population_vintage_20[0-9]{2}$"))
     .withColumnRenamed("state_fips_raw", "census_state_fips")
     .withColumn("population", numeric_value("population_raw").cast("long"))
     .join(F.broadcast(states), "census_state_fips", "inner")
     .select(
         "state_code", "state_name", "census_state_fips", "population",
-        F.lit(2021).alias("estimate_year"), F.lit("Vintage 2021").alias("vintage"),
+        F.coalesce(
+            F.get_json_object("source_metadata_json", "$.estimate_year").cast("int"),
+            F.regexp_extract(F.get_json_object("source_metadata_json", "$.variable"), "POP_([0-9]{4})", 1).cast("int"),
+        ).alias("estimate_year"),
+        F.concat(F.lit("Vintage "), F.regexp_extract("dataset_name", "([0-9]{4})$", 1)).alias("vintage"),
         "source_url", "batch_id", "ingested_at_utc",
     )
 )
@@ -886,6 +899,10 @@ spark.conf.set("spark.databricks.delta.optimizeWrite.binSize", "1g")
 fuel = spark.table("silver.state_month_fuel")
 retail = spark.table("silver.state_month_retail_sales")
 population = spark.table("silver.state_population")
+population_labels = population.select("vintage", "estimate_year").distinct().collect()
+if len(population_labels) != 1 or population_labels[0]["estimate_year"] is None:
+    raise RuntimeError("Require one explicitly identified Census population snapshot.")
+population_label = f"Census PEP {population_labels[0]['vintage']}"
 
 def ratio(numerator, denominator):
     return F.when(
@@ -976,7 +993,7 @@ gold_energy = (
         ratio(F.col("generation_mwh"), F.col("population")) * 1000,
     )
     .withColumnRenamed("generation_status", "value_status")
-    .withColumn("source", F.lit("EIA v2 electric-power-operational-data; Census PEP Vintage 2021"))
+    .withColumn("source", F.lit(f"EIA v2 electric-power-operational-data; {population_label}"))
     .withColumn("generation_unit", F.lit("MWh"))
     .withColumn("consumption_unit", F.lit("MMBtu"))
     .select(
@@ -1029,7 +1046,7 @@ state_month = (
             + F.when(F.col("retail_sales_status") == "reported", 1).otherwise(0)
         ) / (F.col("fuel_rows") + 1) * 100,
     )
-    .withColumn("source", F.lit("EIA v2 operational + retail-sales; Census PEP Vintage 2021"))
+    .withColumn("source", F.lit(f"EIA v2 operational + retail-sales; {population_label}"))
     .select(
         "period", "state_code", "state_name", "population", "generation_mwh",
         "retail_sales_mwh", "generation_mwh_per_1000_residents",
@@ -1065,7 +1082,7 @@ national = (
         ratio(F.col("retail_sales_mwh") - F.col("previous_retail_sales_mwh"), F.col("previous_retail_sales_mwh")) * 100,
     )
     .withColumn("completeness_pct", F.col("reporting_jurisdictions") / F.col("expected_jurisdictions") * 100)
-    .withColumn("source", F.lit("EIA v2 operational + retail-sales; Census PEP Vintage 2021"))
+    .withColumn("source", F.lit(f"EIA v2 operational + retail-sales; {population_label}"))
     .select(
         "period", "population", "generation_mwh", "retail_sales_mwh",
         "electricity_consumption_kwh_per_person", "carbon_free_share_pct",
@@ -1077,7 +1094,7 @@ national = (
 gold_population = (
     population.select(
         "state_code", "state_name", "census_state_fips", "population", "estimate_year",
-        "vintage", F.lit("Census PEP Vintage 2021 population API").alias("source"),
+        "vintage", F.lit(f"{population_label} population API").alias("source"),
         F.col("ingested_at_utc").alias("retrieved_at_utc"),
     )
 )
@@ -1107,7 +1124,7 @@ for dataset_name, frame, source in [
     )
 freshness_rows.append(
     (
-        "Census population", "Census PEP Vintage 2021", None, selected_periods[-1],
+        "Census population", population_label, None, selected_periods[-1],
         selected_periods[0], population.agg(F.max("ingested_at_utc")).first()[0],
         expected_jurisdictions, population.select("state_code").distinct().count(),
         population.select("state_code").distinct().count() / expected_jurisdictions * 100,
@@ -1359,6 +1376,486 @@ period, applies table optimization, and prints final row counts for reconciliati
 )
 
 
+# Disjoint operational buckets. Never sum ALL, REN, PET, coal subtypes, or
+# estimated small-scale solar together with their parents. Reconcile to ALL.
+FUEL_POLICY = [
+    # code, name, group, renewable, noncombustion, fossil, combustible, storage
+    ("COW", "All coal products", "fossil", False, False, True, True, False),
+    ("PEL", "Petroleum liquids", "fossil", False, False, True, True, False),
+    ("PC", "Petroleum coke", "fossil", False, False, True, True, False),
+    ("NG", "Natural gas", "fossil", False, False, True, True, False),
+    ("OOG", "Other gases", "fossil", False, False, True, True, False),
+    ("NUC", "Nuclear", "nuclear", False, True, False, False, False),
+    ("HYC", "Conventional hydroelectric", "renewable", True, True, False, False, False),
+    ("HPS", "Pumped storage (net)", "storage", False, False, False, False, True),
+    ("WND", "Wind", "renewable", True, True, False, False, False),
+    ("SUN", "Utility-scale solar", "renewable", True, True, False, False, False),
+    ("GEO", "Geothermal", "renewable", True, True, False, False, False),
+    ("WWW", "Wood and wood wastes", "bioenergy", True, False, False, True, False),
+    ("WAS", "Renewable waste products", "bioenergy", True, False, False, True, False),
+    ("OTH", "Other (unclassified)", "other", False, False, False, False, False),
+]
+KNOWN_FUEL_CODES = set(
+    "LIG SPV ALL RC WAS BIT STH COW OB2 OTH PET REN TPV TSN HPS DPV LFG MLG ORW "
+    "WND WNT NUC WNS ANT WOC BIO SUB PC NGO PEL RFO SUN GEO OOG HYC WOO WWW AOR "
+    "BIS MSB COL DFO FOS NG OBW".split()
+)
+
+
+def validate_period_window(periods, expected_count=8):
+    """Require a complete, contiguous monthly window; no lexicographic pseudo-dates."""
+    from datetime import datetime
+
+    values = sorted(periods)
+    if len(values) != expected_count or len(set(values)) != len(values):
+        raise ValueError(f"Require exactly {expected_count} distinct monthly periods.")
+    dates = [datetime.strptime(value, "%Y-%m") for value in values]
+    if any(date.strftime("%Y-%m") != value for date, value in zip(dates, values)):
+        raise ValueError("Periods must use canonical YYYY-MM.")
+    indices = [date.year * 12 + date.month for date in dates]
+    if any(b - a != 1 for a, b in zip(indices, indices[1:])):
+        raise ValueError("Selected periods must be consecutive months.")
+    return values
+
+
+def validate_reconciliation(total, components, absolute_tolerance=1.0, relative_tolerance=0.001):
+    """Require net bucket generation to match ALL within 1 MWh or 0.1%."""
+    import math
+
+    values = [total, *components]
+    if not components or any(value is None or not math.isfinite(value) for value in values):
+        raise ValueError("Generation reconciliation requires finite reported values.")
+    if abs(total - sum(components)) > max(absolute_tolerance, abs(total) * relative_tolerance):
+        raise ValueError("Disjoint operational buckets do not reconcile to EIA ALL.")
+
+
+# This explicit contract is also the source of the unbound TMDL column mappings.
+# (column, Spark SQL type, TMDL type)
+STAR_SCHEMA = {
+    "dim_state": [
+        ("state_code", "string", "string"), ("state_name", "string", "string"),
+        ("census_state_fips", "string", "string"),
+    ],
+    "dim_month": [
+        ("month_key", "int", "int64"), ("period", "string", "string"),
+        ("month_start", "date", "dateTime"), ("year", "int", "int64"),
+        ("month_number", "int", "int64"),
+    ],
+    "dim_fuel": [
+        ("fuel_code", "string", "string"), ("fuel_name", "string", "string"),
+        ("fuel_group", "string", "string"),
+        *[(name, "boolean", "boolean") for name in (
+            "is_renewable", "is_noncombustion", "is_fossil", "is_combustible", "is_storage",
+        )],
+        ("classification_version", "string", "string"),
+    ],
+    "fact_generation": [
+        ("month_key", "int", "int64"), ("state_code", "string", "string"),
+        ("fuel_code", "string", "string"), ("generation_mwh", "double", "double"),
+        ("consumption_mmbtu", "double", "double"), ("generation_status", "string", "string"),
+        ("source_units_json", "string", "string"),
+        ("source_url", "string", "string"), ("batch_id", "string", "string"),
+        ("ingested_at_utc", "timestamp", "dateTime"),
+    ],
+    "fact_retail_sales": [
+        ("month_key", "int", "int64"), ("state_code", "string", "string"),
+        ("retail_sales_mwh", "double", "double"), ("retail_sales_status", "string", "string"),
+        ("source_units_json", "string", "string"),
+        ("source_url", "string", "string"), ("batch_id", "string", "string"),
+        ("ingested_at_utc", "timestamp", "dateTime"),
+    ],
+    "fact_population": [
+        ("state_code", "string", "string"), ("estimate_year", "int", "int64"),
+        ("vintage", "string", "string"), ("population", "bigint", "int64"),
+        ("source_url", "string", "string"), ("batch_id", "string", "string"),
+        ("ingested_at_utc", "timestamp", "dateTime"),
+    ],
+}
+STAR_GRAINS = {
+    "dim_state": ["state_code"], "dim_month": ["month_key"], "dim_fuel": ["fuel_code"],
+    "fact_generation": ["month_key", "state_code", "fuel_code"],
+    "fact_retail_sales": ["month_key", "state_code"],
+    "fact_population": ["state_code", "estimate_year", "vintage"],
+}
+
+_star_helpers = "\n\n".join(inspect.getsource(fn) for fn in (
+    validate_period_window, validate_reconciliation,
+))
+STAR = notebook([
+    markdown("""
+# 04 — Additive analytical star schema (local authoring asset; not deployed)
+
+Run **after 02 and 03**, attached to the same schema-enabled Lakehouse.
+Default `publish_star_schema = False` computes and checks without writing tables.
+Only an explicitly approved run with `True` publishes six **new** `gold.dim_*` /
+`gold.fact_*` Delta tables. The five existing Gold serving tables are untouched.
+
+Grains and semantic contracts: `../fabric/semantic-model/README.md`.
+This model excludes overlapping EIA aggregates and estimated small-scale solar,
+then reconciles the disjoint operational buckets to EIA ALL for every state/month.
+Pumped storage is signed net generation, not a primary renewable or noncombustion source.
+Bioenergy is renewable combustion. Noncombustion is not a zero-emissions assertion
+(for example, geothermal can release naturally occurring gases). No emissions are measured.
+Any required quality failure occurs before the first Delta write.
+"""),
+    code("""
+publish_star_schema = False
+expected_jurisdictions = 51
+""", parameters=True),
+    code(
+        "from pyspark.sql import functions as F\n"
+        + _star_helpers
+        + "\nFUEL_POLICY = " + repr(FUEL_POLICY)
+        + "\nKNOWN_FUEL_CODES = " + repr(sorted(KNOWN_FUEL_CODES))
+        + "\nSTAR_SCHEMA = " + repr(STAR_SCHEMA)
+        + "\nSTAR_GRAINS = " + repr(STAR_GRAINS)
+        + """
+
+if not isinstance(publish_star_schema, bool) or expected_jurisdictions != 51:
+    raise ValueError("publish_star_schema must be boolean; this contract requires 50 states + DC.")
+fuel = spark.table("silver.state_month_fuel").cache()
+retail = spark.table("silver.state_month_retail_sales").cache()
+population = spark.table("silver.state_population").cache()
+
+def fail_if_rows(frame, message):
+    if frame.limit(1).count():
+        raise RuntimeError(message)
+
+def require_key(frame, keys, name):
+    null_key = F.lit(False)
+    for key in keys:
+        null_key = null_key | F.col(key).isNull()
+    fail_if_rows(frame.where(null_key), f"{name}: null natural key")
+    fail_if_rows(frame.groupBy(*keys).count().where(F.col("count") != 1),
+                 f"{name}: duplicate natural key")
+    if not frame.limit(1).count():
+        raise RuntimeError(f"{name}: empty required table")
+
+def require_finite(frame, column, name, nonnegative=False, nullable=False):
+    value = F.col(column)
+    bad = F.isnan(value) | (F.abs(value) == float("inf"))
+    if not nullable:
+        bad = bad | value.isNull()
+    if nonnegative:
+        bad = bad | (value < 0)
+    fail_if_rows(frame.where(bad), f"{name}: invalid {column}")
+
+for frame, keys, name in [
+    (fuel, ["period", "state_code", "fuel_code"], "fuel"),
+    (retail, ["period", "state_code"], "retail"),
+    (population, ["state_code"], "population snapshot"),
+]:
+    require_key(frame, keys, name)
+    for field in ("source_url", "batch_id", "ingested_at_utc"):
+        fail_if_rows(frame.where(F.col(field).isNull()), f"{name}: missing provenance {field}")
+
+periods = validate_period_window([r["period"] for r in retail.select("period").distinct().collect()])
+if set(periods) != {r["period"] for r in fuel.select("period").distinct().collect()}:
+    raise RuntimeError("Fuel and retail periods differ; do not silently intersect windows.")
+batch_ids = set()
+for frame in (fuel, retail, population):
+    batch_ids.update(r["batch_id"] for r in frame.select("batch_id").distinct().collect())
+if len(batch_ids) != 1:
+    raise RuntimeError("All inputs must describe the same Bronze ingestion batch.")
+fail_if_rows(fuel.where(~F.col("fuel_code").isin(KNOWN_FUEL_CODES)), "Unknown EIA fuel code: review policy")
+require_finite(population, "population", "population", nonnegative=True)
+fail_if_rows(population.where((F.col("population") <= 0) | F.col("estimate_year").isNull()
+                              | F.col("vintage").isNull()), "Invalid Census snapshot")
+fail_if_rows(population.where(
+    ~F.col("vintage").rlike("^Vintage 20[0-9]{2}$")
+    | (F.col("estimate_year") < 2000)
+    | (F.col("estimate_year") > F.regexp_extract("vintage", "([0-9]{4})$", 1).cast("int"))
+    | (F.regexp_extract("vintage", "([0-9]{4})$", 1).cast("int") > F.year(F.current_date()))
+), "Invalid Census estimate-year/vintage relationship")
+if population.select("vintage", "estimate_year").distinct().count() != 1:
+    raise RuntimeError("Require one population snapshot; no monthly population interpolation.")
+dim_state = population.select("state_code", "state_name", "census_state_fips")
+expected_fips = set("01 02 04 05 06 08 09 10 11 12 13 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 44 45 46 47 48 49 50 51 53 54 55 56".split())
+if {r["census_state_fips"] for r in dim_state.collect()} != expected_fips or dim_state.count() != 51:
+    raise RuntimeError("Population must cover exactly the 50 states and DC.")
+require_key(dim_state, ["census_state_fips"], "state FIPS")
+fail_if_rows(dim_state.where(F.col("state_name").isNull() | (F.trim("state_name") == "")),
+             "State dimension requires names")
+dim_month = (spark.createDataFrame([(p,) for p in periods], "period string")
+    .withColumn("month_start", F.to_date(F.concat("period", F.lit("-01"))))
+    .withColumn("month_key", F.regexp_replace("period", "-", "").cast("int"))
+    .withColumn("year", F.year("month_start"))
+    .withColumn("month_number", F.month("month_start")))
+dim_fuel = spark.createDataFrame(FUEL_POLICY,
+    "fuel_code string, fuel_name string, fuel_group string, is_renewable boolean, "
+    "is_noncombustion boolean, is_fossil boolean, is_combustible boolean, is_storage boolean"
+).withColumn("classification_version", F.lit("demo14-operational-v1"))
+leaf = fuel.join(F.broadcast(dim_fuel.select("fuel_code")), "fuel_code", "inner").cache()
+require_finite(leaf, "generation_mwh", "generation")
+fail_if_rows(leaf.where(F.col("generation_status").isNull() | (F.col("generation_status") != "reported")),
+             "Suppressed/missing required generation; do not publish partial totals.")
+require_finite(leaf, "consumption_for_eg_btu", "fuel input", nonnegative=True, nullable=True)
+require_finite(retail, "retail_sales_mwh", "retail", nonnegative=True)
+fail_if_rows(retail.where(F.col("retail_sales_status").isNull() | (F.col("retail_sales_status") != "reported")),
+             "Suppressed/missing required retail sales")
+
+def require_units(frame, column, accepted, value_column):
+    unit = F.lower(F.regexp_replace(F.trim(F.col(column)), "[^A-Za-z]", ""))
+    fail_if_rows(frame.where(F.col(value_column).isNotNull() & (unit.isNull() | ~unit.isin(accepted))),
+                 f"Missing or unsupported row-level units: {column}")
+
+require_units(leaf, "generation_units_raw", ["megawatthours", "mwh"], "generation_mwh")
+require_units(leaf, "consumption_for_eg_btu_units_raw",
+              ["mmbtu", "millionbtu", "millionbritishthermalunits"], "consumption_for_eg_btu")
+require_units(retail, "retail_sales_units_raw", ["megawatthours", "mwh"], "retail_sales_mwh")
+all_totals = fuel.where(F.col("fuel_code") == "ALL")
+require_finite(all_totals, "generation_mwh", "ALL total")
+fail_if_rows(all_totals.where(F.col("generation_status").isNull()
+                             | (F.col("generation_status") != "reported")), "Unreported ALL total")
+require_units(all_totals, "generation_units_raw", ["megawatthours", "mwh"], "generation_mwh")
+universe = dim_month.select("period").crossJoin(dim_state.select("state_code"))
+for frame, name in [(retail, "retail"), (all_totals, "ALL"), (leaf, "leaf generation")]:
+    actual = frame.select("period", "state_code").distinct()
+    fail_if_rows(universe.join(actual, ["period", "state_code"], "left_anti"), f"{name}: missing state-month")
+    fail_if_rows(actual.join(universe, ["period", "state_code"], "left_anti"), f"{name}: orphan state-month")
+reconciled = (leaf.groupBy("period", "state_code")
+    .agg(F.collect_list("generation_mwh").alias("components"))
+    .join(all_totals.select("period", "state_code", F.col("generation_mwh").alias("total")),
+          ["period", "state_code"]))
+for row in reconciled.collect():
+    try:
+        validate_reconciliation(row["total"], row["components"])
+    except ValueError as exc:
+        raise RuntimeError(f"Fuel reconciliation failed for {row['state_code']} {row['period']}: {exc}") from exc
+
+def month_key(frame):
+    return frame.withColumn("month_key", F.regexp_replace("period", "-", "").cast("int"))
+
+fact_generation = month_key(leaf).withColumnRenamed("consumption_for_eg_btu", "consumption_mmbtu")
+fact_retail_sales = month_key(retail)
+fact_population = population
+outputs = {
+    "dim_state": dim_state, "dim_month": dim_month, "dim_fuel": dim_fuel,
+    "fact_generation": fact_generation, "fact_retail_sales": fact_retail_sales,
+    "fact_population": fact_population,
+}
+# Cast/select the public schema, materialize, and validate ALL outputs before publication.
+for name, frame in list(outputs.items()):
+    frame = frame.select(*[F.col(col).cast(kind).alias(col) for col, kind, _ in STAR_SCHEMA[name]]).cache()
+    frame.count()
+    require_key(frame, STAR_GRAINS[name], name)
+    outputs[name] = frame
+for name, dimensions in {
+    "fact_generation": [("state_code", "dim_state"), ("month_key", "dim_month"), ("fuel_code", "dim_fuel")],
+    "fact_retail_sales": [("state_code", "dim_state"), ("month_key", "dim_month")],
+    "fact_population": [("state_code", "dim_state")],
+}.items():
+    for key, dimension in dimensions:
+        fail_if_rows(outputs[name].join(outputs[dimension].select(key), key, "left_anti"),
+                     f"{name}: orphan {key}")
+print({"quality": "passed", "batch_id": next(iter(batch_ids)),
+       "periods": periods, "rows": {name: frame.count() for name, frame in outputs.items()},
+       "publication_requested": publish_star_schema})
+"""
+    ),
+    markdown("""
+## Explicit publication boundary
+
+All required checks above must succeed first. Writes below are **not a multi-table transaction**.
+Serialize refreshes; a runtime write failure can leave mixed tables. Do not refresh/rebind any
+semantic model until every write has succeeded and batch IDs have been reconciled.
+No existing `gold.gold_*` table is written here. No semantic model or pipeline is deployed.
+"""),
+    code("""
+if publish_star_schema:
+    spark.sql("CREATE SCHEMA IF NOT EXISTS gold")
+    for name, frame in outputs.items():
+        (frame.write.format("delta").mode("overwrite").option("overwriteSchema", "true")
+         .saveAsTable(f"gold.{name}"))
+    print("Published six additive Delta tables. Verify all fact batch_ids before model refresh.")
+else:
+    print("Validation only: no Delta tables were written.")
+"""),
+])
+
+
+SEMANTIC_TABLES = {
+    "dim_state": "State", "dim_month": "Month", "dim_fuel": "Fuel",
+    "fact_generation": "Generation", "fact_retail_sales": "Retail Sales",
+    "fact_population": "Population",
+    "gold_data_freshness": "Data Quality",
+}
+
+# Verified against freshness_schema in GOLD, not a new Gold serving schema.
+QUALITY_SCHEMA = [
+    ("dataset_name", "string", "string"), ("source", "string", "string"),
+    ("latest_available_period", "string", "string"),
+    ("latest_selected_period", "string", "string"),
+    ("earliest_selected_period", "string", "string"),
+    ("retrieved_at_utc", "timestamp", "dateTime"),
+    ("expected_jurisdictions", "int", "int64"),
+    ("actual_jurisdictions", "int", "int64"),
+    ("completeness_pct", "double", "double"),
+    ("status", "string", "string"), ("notes", "string", "string"),
+]
+MODEL_SCHEMA = {**STAR_SCHEMA, "gold_data_freshness": QUALITY_SCHEMA}
+MODEL_GRAINS = {**STAR_GRAINS, "gold_data_freshness": ["dataset_name"]}
+QUALITY_MEASURES = {
+    "Source Dataset Count": ("COALESCE(DISTINCTCOUNT('Data Quality'[dataset_name]), 0)", "#,##0"),
+    "Incomplete Dataset Count": (
+        "CALCULATE([Source Dataset Count], KEEPFILTERS('Data Quality'[status] <> \"complete\"))", "#,##0"),
+    "Latest Retrieval UTC": ("MAX('Data Quality'[retrieved_at_utc])", 'yyyy-MM-dd HH:mm:ss "UTC"'),
+}
+
+# Ratios are computed from additive numerators, never averaged row-level percentages.
+MEASURES = {
+    "Net Generation MWh": ("SUM('Generation'[generation_mwh])", "#,##0.00"),
+    "Retail Sales MWh": ("SUM('Retail Sales'[retail_sales_mwh])", "#,##0.00"),
+    "Population Snapshot": (
+        "IF(HASONEVALUE('Population'[estimate_year]) && HASONEVALUE('Population'[vintage]), "
+        "SUM('Population'[population]))", "#,##0"),
+    "Retail kWh per Resident": ("DIVIDE([Retail Sales MWh] * 1000, [Population Snapshot])", "#,##0.00"),
+    "Generation MWh per 1000 Residents": (
+        "DIVIDE([Net Generation MWh] * 1000, [Population Snapshot])", "#,##0.00"),
+    "Supply Balance Proxy": ("IF([Retail Sales MWh] > 0, DIVIDE([Net Generation MWh], [Retail Sales MWh]))", "0.000"),
+    "Renewable MWh": (
+        "CALCULATE([Net Generation MWh], KEEPFILTERS('Fuel'[is_renewable] = TRUE()))", "#,##0.00"),
+    "Noncombustion MWh": (
+        "CALCULATE([Net Generation MWh], KEEPFILTERS('Fuel'[is_noncombustion] = TRUE()))", "#,##0.00"),
+    "Fossil MWh": (
+        "CALCULATE([Net Generation MWh], KEEPFILTERS('Fuel'[is_fossil] = TRUE()))", "#,##0.00"),
+    "Pumped Storage Net MWh": (
+        "CALCULATE([Net Generation MWh], KEEPFILTERS('Fuel'[is_storage] = TRUE()))", "#,##0.00"),
+    "All Fuel Net Generation MWh": (
+        "CALCULATE([Net Generation MWh], REMOVEFILTERS('Fuel'))", "#,##0.00"),
+    "Generation Mix Share": (
+        "IF([All Fuel Net Generation MWh] > 0, DIVIDE([Net Generation MWh], [All Fuel Net Generation MWh]))", "0.00%"),
+    "Renewable Share": (
+        "IF([All Fuel Net Generation MWh] > 0, DIVIDE([Renewable MWh], [All Fuel Net Generation MWh]))", "0.00%"),
+    "Noncombustion Share": (
+        "IF([All Fuel Net Generation MWh] > 0, DIVIDE([Noncombustion MWh], [All Fuel Net Generation MWh]))", "0.00%"),
+    "Fossil Share": (
+        "IF([All Fuel Net Generation MWh] > 0, DIVIDE([Fossil MWh], [All Fuel Net Generation MWh]))", "0.00%"),
+    "Combustible Input MMBtu": (
+        "CALCULATE(SUM('Generation'[consumption_mmbtu]), KEEPFILTERS('Fuel'[is_combustible] = TRUE()), "
+        "KEEPFILTERS('Generation'[generation_mwh] > 0), KEEPFILTERS(NOT ISBLANK('Generation'[consumption_mmbtu])))", "#,##0.00"),
+    "Matched Combustible Generation MWh": (
+        "CALCULATE([Net Generation MWh], KEEPFILTERS('Fuel'[is_combustible] = TRUE()), "
+        "KEEPFILTERS('Generation'[generation_mwh] > 0), KEEPFILTERS(NOT ISBLANK('Generation'[consumption_mmbtu])))", "#,##0.00"),
+    "Combustible Intensity MMBtu per MWh": (
+        "DIVIDE([Combustible Input MMBtu], [Matched Combustible Generation MWh])", "0.000"),
+    "Retail Previous Month MWh": (
+        "VAR _month = SELECTEDVALUE('Month'[month_start]) "
+        "RETURN IF(NOT ISBLANK(_month), CALCULATE([Retail Sales MWh], REMOVEFILTERS('Month'), "
+        "'Month'[month_start] = EDATE(_month, -1)))", "#,##0.00"),
+    "Retail Month over Month": (
+        "VAR _previous = [Retail Previous Month MWh] "
+        "RETURN IF(HASONEVALUE('Month'[month_start]) && _previous > 0, "
+        "DIVIDE([Retail Sales MWh] - _previous, _previous))", "0.00%"),
+    "Retail Trailing 3 Month Average MWh": (
+        "VAR _month = SELECTEDVALUE('Month'[month_start]) "
+        "VAR _window = FILTER(ALL('Month'), 'Month'[month_start] <= _month "
+        "&& 'Month'[month_start] > EDATE(_month, -3)) "
+        "RETURN IF(NOT ISBLANK(_month) && COUNTROWS(_window) = 3, "
+        "DIVIDE(CALCULATE([Retail Sales MWh], REMOVEFILTERS('Month'), _window), 3))", "#,##0.00"),
+}
+
+
+def analytical_assets():
+    """Return local-only, deliberately unbound authoring assets, not REST payloads."""
+    assets = {}
+    contract = {
+        "status": "LOCAL_MODEL_SOURCE_CONTRACT_NOT_BOUND_OR_RUNTIME_VERIFIED",
+        "tables": {
+            f"gold.{name}": {
+                "grain": MODEL_GRAINS[name],
+                "source_kind": "existing_serving_table" if name == "gold_data_freshness" else "new_star_table",
+                "columns": [{"name": column, "spark_type": spark_type, "tmdl_type": tmdl_type}
+                            for column, spark_type, tmdl_type in columns],
+            }
+            for name, columns in MODEL_SCHEMA.items()
+        },
+    }
+    assets["fabric/semantic-model/schema-contract.json"] = json.dumps(contract, indent=2) + "\n"
+    root = "fabric/semantic-model/definition/"
+    assets[root + "database.tmdl"] = "database Demo14EnergyTemplate\n\tcompatibilityLevel: 1604\n"
+    assets[root + "model.tmdl"] = (
+        "model Model\n\tculture: en-US\n\tsourceQueryCulture: en-US\n"
+        "\tdiscourageImplicitMeasures\n\n"
+        + "\n".join(f"ref table '{name}'" for name in SEMANTIC_TABLES.values()) + "\n"
+    )
+    hidden = {
+        "month_key", "state_code", "fuel_code", "census_state_fips",
+        "generation_mwh", "retail_sales_mwh", "consumption_mmbtu", "population",
+        "batch_id", "source_url", "source_units_json", "ingested_at_utc",
+    }
+    for physical, name in SEMANTIC_TABLES.items():
+        description = " Disconnected dataset-level snapshot; not a pipeline/Spark health signal." if name == "Data Quality" else ""
+        text = f"/// gold.{physical}; grain: {', '.join(MODEL_GRAINS[physical])}. UNBOUND authoring template.{description}\ntable '{name}'\n"
+        measures = MEASURES if name == "Generation" else QUALITY_MEASURES if name == "Data Quality" else {}
+        for measure, (dax, fmt) in measures.items():
+            text += f"\n\tmeasure '{measure}' = {dax}\n\t\tformatString: {fmt}\n"
+        for column, _, tmdl_type in MODEL_SCHEMA[physical]:
+            text += f"\n\tcolumn {column}\n\t\tdataType: {tmdl_type}\n\t\tsourceColumn: {column}\n\t\tsummarizeBy: none\n"
+            if column in hidden or (name == "Data Quality" and column == "retrieved_at_utc"):
+                text += "\t\tisHidden\n"
+        assets[root + f"tables/{name}.tmdl"] = text
+    relationships = []
+    for fact, dimensions in {
+        "Generation": [("month_key", "Month"), ("state_code", "State"), ("fuel_code", "Fuel")],
+        "Retail Sales": [("month_key", "Month"), ("state_code", "State")],
+        "Population": [("state_code", "State")],
+    }.items():
+        for column, dimension in dimensions:
+            name = f"{fact.replace(' ', '')}_{dimension}_{column}"
+            relationships.append(
+                f"relationship {name}\n\tfromColumn: '{fact}'.{column}\n"
+                f"\ttoColumn: '{dimension}'.{column}\n\tfromCardinality: many\n"
+                "\ttoCardinality: one\n\tcrossFilteringBehavior: oneDirection\n"
+            )
+    assets[root + "relationships.tmdl"] = "\n".join(relationships)
+    bindings = {
+        "status": "UNBOUND_AUTHORING_TEMPLATE_NOT_A_FABRIC_API_PAYLOAD",
+        "intended_storage_mode": "DirectLake",
+        "workspace_id": None, "lakehouse_id": None, "semantic_model_id": None,
+        "tables": {name: {"schema": "gold", "entity": physical, "grain": MODEL_GRAINS[physical],
+                          "disconnected": name == "Data Quality"}
+                   for physical, name in SEMANTIC_TABLES.items()},
+        "binding_gate": [
+            "User approves verified deployment target and source schema.",
+            "All six Delta tables published and fact batch IDs reconciled.",
+            "Verify existing gold.gold_data_freshness schema and snapshot separately; it is not star-run health.",
+            "Author real source expression/partitions using verified runtime contract.",
+            "Deserialize with Microsoft TOM/TMDL; execute DAX acceptance queries before binding app.",
+        ],
+    }
+    assets["fabric/semantic-model/binding-plan.json"] = json.dumps(bindings, indent=2) + "\n"
+    plan = {
+        "status": "AUTHORING_PLAN_NOT_A_FABRIC_PIPELINE_DEFINITION_OR_API_PAYLOAD",
+        "description": "Recreate in Fabric UI and export its verified definition only after approval.",
+        "profiles": {
+            "direct_api": "01_bronze_ingest.ipynb",
+            "azure_landing": "01a_bronze_from_azure_landing.ipynb",
+        },
+        "choose_exactly_one_profile": True,
+        "activities": [
+            {"name": "Bronze", "notebook": "${selected_profile}", "depends_on": []},
+            {"name": "Silver", "notebook": "02_silver_normalize.ipynb", "depends_on": ["Bronze"]},
+            {"name": "GoldServing", "notebook": "03_gold_energy_explorer.ipynb", "depends_on": ["Silver"]},
+            {"name": "AnalyticalStar", "notebook": "04_gold_star_schema.ipynb", "depends_on": ["GoldServing"]},
+        ],
+        "dependency_condition": "Succeeded",
+        "parameters": {
+            "environment": "dev", "census_vintage": "2021",
+            "census_estimate_year": None, "census_dataset": "pep/population",
+            "publish_star_schema": False,
+        },
+        "constraints": [
+            "No schedule, remote IDs, credentials, connection binding, or remote writes in this asset.",
+            "Maximum one active run; no source mutation during Silver/Gold/star processing.",
+            "Set timeout/retry/identity using the verified Fabric UI; do not blindly retry Bronze append.",
+            "Do not refresh a semantic model unless every publication succeeds.",
+        ],
+    }
+    assets["fabric/pipeline/pipeline-authoring-template.json"] = json.dumps(plan, indent=2) + "\n"
+    return assets
+
+
 def main() -> None:
     NOTEBOOKS.mkdir(parents=True, exist_ok=True)
     artifacts = {
@@ -1366,10 +1863,16 @@ def main() -> None:
         "01a_bronze_from_azure_landing.ipynb": AZURE_BRONZE,
         "02_silver_normalize.ipynb": SILVER,
         "03_gold_energy_explorer.ipynb": GOLD,
+        "04_gold_star_schema.ipynb": STAR,
     }
     for name, payload in artifacts.items():
         path = NOTEBOOKS / name
         path.write_text(json.dumps(payload, indent=1) + "\n", encoding="utf-8")
+        print(path)
+    for name, content in analytical_assets().items():
+        path = ROOT / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
         print(path)
 
 

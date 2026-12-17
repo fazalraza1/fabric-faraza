@@ -1,5 +1,28 @@
 # U.S. Energy Explorer: Narrative, Talking Points, and Demo Script
 
+## Energy Intelligence extension
+
+The original walkthrough below remains the baseline ingestion-to-app demonstration.
+For the revamped end-to-end story, use [NARRATIVE.md](NARRATIVE.md),
+[DEMO_SCRIPT.md](DEMO_SCRIPT.md), and the [learning labs](docs/LEARNING_PATH.md).
+
+Show the new app navigation: Power BI analytics, Business context, Ask Energy, and
+Learning center. Explain the distinction between authored local assets and verified live
+items. Native metrics still read the existing Gold contract; the additive semantic model
+and report require approved binding and runtime reconciliation.
+
+Key soundbites:
+
+- **One data product, several experiences:** curated data supports the application, BI, and AI.
+- **Measures calculate; ontology contextualizes:** business context does not replace DAX or its source model.
+- **An answer needs evidence:** the agent must preserve period, units, provenance, and limitations.
+- **Authentication is not authorization equivalence:** Power BI uses viewer permissions; the proposed function bridge uses the app identity and needs a separate caller-access review.
+
+Do not present the source-mapping screen as live ontology traversal, the disabled chat as
+a connected agent, a loaded iframe as verified report data, or source freshness as proof
+that every downstream artifact refreshed. The secure report frame requires HTTPS and
+independent Power BI sign-in/licensing. Do not promise synchronized app/report filters.
+
 ## What this solution demonstrates
 
 The U.S. Energy Explorer is a protected Microsoft Fabric App that turns public U.S. Energy

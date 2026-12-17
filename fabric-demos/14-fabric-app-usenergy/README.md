@@ -1,9 +1,13 @@
-# U.S. Energy Explorer for Microsoft Fabric
+# U.S. Energy Intelligence for Microsoft Fabric
 
 A deployable learning project that combines live U.S. Energy Information Administration (EIA)
 energy data with U.S. Census population estimates, processes the data through a Microsoft Fabric
 Lakehouse medallion architecture, and presents the curated results in a protected React and
 Rayfin Fabric App.
+
+The revamped demo adds local analytical-model and Power BI report authoring assets,
+a data-agent transport scaffold, and new experiences in the existing authenticated Fabric App. These assets
+are not evidence that new Fabric items have been published or connected.
 
 The project is designed for workshops, demonstrations, and self-guided learning. It does not
 deploy anything automatically from this repository. You decide when and where to deploy.
@@ -11,6 +15,103 @@ deploy anything automatically from this repository. You decide when and where to
 > **Data notice:** The application uses public EIA and Census APIs, but it is not an official
 > U.S. government product or recommendation. EIA may revise historical values. Suppressed and
 > missing values remain null rather than being changed to zero.
+
+## Revamped learning journey
+
+```text
+EIA + Census -> Bronze -> Silver -> Gold serving tables -> existing authenticated app
+                                   |
+                                   +-> additive star schema -> Direct Lake semantic model
+                                                                  |
+                                                       Power BI report + dashboard
+                                                                  |
+                                                       Fabric IQ ontology context
+                                                                  |
+                                                       Fabric Data Agent
+```
+
+The app is the entry point: retain native state/fuel analysis, explore business context,
+open securely embedded Power BI analytics, follow seven learning labs, and configure
+Ask Energy after its authorization and runtime gates are satisfied. Ontology supplies
+business context; it is not a replacement for the semantic-model calculation engine.
+
+### What is implemented locally versus pending
+
+| Area | Local implementation | Live validation still required |
+|---|---|---|
+| Existing app and five Gold tables | Preserved; shared app selections now survive page navigation | Reconcile displayed values after notebook refresh |
+| Analytical foundation | Additive star-schema notebook, grain/quality contracts, explicit Census configuration | Run Spark notebooks; approve star publication |
+| Semantic model | Unbound TMDL template and explicit DAX measures | Bind a real Direct Lake source, validate with the model engine, deploy after approval |
+| Power BI | Five data-bound PBIR pages and executive dashboard pinning instructions | Render/review all pages, publish report, create service dashboard, verify consumer access |
+| Ontology | Business-context UI only; deployable ontology specification is not included | Author, create, and bind the current Fabric IQ ontology preview experience |
+| Data agent | Bounded server-only MCP transport and disconnected chat UI | Author source instructions and benchmarks; publish/verify agent, evaluate responses, authorize callers, generate the function contract |
+| App integration | Secure-report frame, business-context/source view, Ask Energy UI, learning center | Configure verified item URLs; chat remains disabled until its typed provider is registered |
+
+Native charts intentionally continue to use the verified Lakehouse connector. There is no
+silent semantic-model fallback: moving app KPIs to semantic-model queries requires a verified
+published model, connector/schema discovery, and metric reconciliation first. The star model's
+versioned renewable/noncombustion definitions must not be relabeled as the legacy app's
+carbon-free measure without an explicit migration.
+
+Start with [the guided labs](docs/LEARNING_PATH.md), the
+[semantic-model assets](fabric/semantic-model/README.md), the
+[Power BI project](fabric/power-bi/README.md), and the
+[server integration gate](packages/functions/README.md).
+
+### App integration configuration
+
+Merge the non-secret settings from
+[`packages/frontend/.env.energy.example`](packages/frontend/.env.energy.example) into your
+existing frontend `.env.local`; preserve existing authentication configuration.
+
+- `VITE_ENERGY_POWERBI_EMBED_URL`: verified **Website or portal** secure report embed URL.
+- `VITE_ENERGY_POWERBI_DASHBOARD_URL`: authenticated service-dashboard link.
+- `VITE_ENERGY_DATA_AGENT_URL`: authenticated Fabric portal item link, not the MCP API endpoint.
+
+Empty settings show explicit configuration states. The app rejects public publish-to-web
+report URLs, unsupported report query parameters, and untrusted link origins. Secure
+embedding requires HTTPS and independent Power BI permissions/licensing; local HTTP users
+can open the authenticated report in another tab. Report slicers are independent of app
+filters in this release. An iframe load event does not prove that the report's data loaded.
+
+The functions pack is scaffolded locally with application authentication. Its only registered
+function remains the untouched starter contract; the energy-agent transport is deliberately
+unregistered. No generated function types have been fabricated. The implementation environment
+had Node 26 (outside the installed Rayfin package engine range) and no Azure Functions Core
+Tools. Use supported Node 24 and install Core Tools before an **approved** development session.
+Do not run `npm run dev` merely to generate types without first approving its backend target:
+the full command can provision or update a Fabric backend. `npm run dev:frontend` starts only
+the frontend against existing configuration.
+
+The application-identity function connection does **not** automatically enforce the requesting
+user's Power BI RLS. Keep in-app chat disabled until invocation authorization and source access
+have been reviewed. No conversations are persisted.
+
+### Local validation
+
+Run the app gates serially from the Demo 14 root:
+
+```powershell
+npm run typecheck
+npm run build
+npm run lint
+npm test
+npm run test:energy
+npm run validate:functions
+npm run validate:visual
+powerbi-report-author validate .\fabric\power-bi\EnergyIntelligence.Report
+```
+
+`test:energy` checks the Python asset contracts, report-to-model references, and mocked
+server transport. It does not execute Spark, DAX, ontology bindings, or a live agent.
+PBIR schema validation is not visual validation. A verified published model or a compatible
+Desktop preview host is required to render and review the report.
+
+Review current [ontology preview guidance](https://learn.microsoft.com/en-us/fabric/iq/ontology/overview)
+and [data-agent prerequisites](https://learn.microsoft.com/en-us/fabric/data-science/concept-data-agent)
+before remote implementation. Capacity, tenant AI settings, regional availability, and Power BI
+viewer licensing are separate checks. The old ontology experience is scheduled to retire on
+January 31, 2027; do not build against its retired artifact assumptions.
 
 ## What you will build
 
@@ -64,7 +165,6 @@ Choose one Bronze path for a refresh. Do not run both against the same batch.
 - Fuel mix and fuel-intensity analysis.
 - Supply-balance proxy, month-over-month change, state ranking, and data completeness.
 - Protected Fabric hosting with Microsoft Entra authentication.
-- CSP-safe charts using `EmbeddableVegaVisual`, without requiring `unsafe-eval` in Fabric.
 - Honest configuration, loading, empty, and error states with no synthetic-value fallback.
 
 ## Repository layout
@@ -77,14 +177,21 @@ fabric-app-usenergy/
 │   ├── main.bicep
 │   ├── main.parameters.json
 │   └── azuredeploy.json
+├── fabric/
+│   ├── semantic-model/
+│   ├── power-bi/
+│   └── pipeline/
+├── docs/
 ├── notebooks/
 │   ├── 01_bronze_ingest.ipynb
 │   ├── 01a_bronze_from_azure_landing.ipynb
 │   ├── 02_silver_normalize.ipynb
-│   └── 03_gold_energy_explorer.ipynb
+│   ├── 03_gold_energy_explorer.ipynb
+│   └── 04_gold_star_schema.ipynb
 ├── packages/
 │   ├── data/
 │   ├── frontend/
+│   ├── functions/
 │   └── shared/
 ├── rayfin/
 │   └── rayfin.yml
@@ -92,6 +199,8 @@ fabric-app-usenergy/
 │   ├── build_energy_notebooks.py
 │   └── ingest_energy_once.py
 ├── README.md
+├── NARRATIVE.md
+├── DEMO_SCRIPT.md
 └── TALKING_POINTS.md
 ```
 
@@ -141,11 +250,12 @@ The button opens the Azure Portal. After authentication, the portal lets you sel
 - Resource-name prefix and environment.
 - EIA and Census API keys as secure parameters.
 
-[![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2Ffazalraza1%2Ffabric-faraza%2Fmain%2Ffabric-demos%2F14-fabric-app-usenergy%2Finfra%2Fazuredeploy.json)
+[![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2Ffazalraza1%2Ffabric-faraza-development%2Fmain%2F14-fabric-app-usenergy%2Finfra%2Fazuredeploy.json)
 
-> **Template source:** The deployment button reads the ARM template from the public
-> `fazalraza1/fabric-faraza` repository. If you move this demo to a private fork, host the
-> template at a publicly accessible URL or use the authenticated Bicep commands below.
+> **Private repository note:** The project is stored in a private GitHub repository. Azure
+> Portal cannot download a private raw GitHub template anonymously. The button is retained as
+> requested, but it may fail unless the template is copied to a publicly accessible URL. The
+> authenticated/manual Bicep deployment commands below are the reliable deployment path.
 
 The API-key fields are ARM `secureString` parameters. Their values are not displayed in the
 deployment history or template outputs. The deployment writes them directly to Key Vault.
@@ -186,8 +296,8 @@ The readable source is `infra/main.bicep`. The portal button uses the compiled
 `infra/azuredeploy.json`.
 
 ```powershell
-git clone https://github.com/fazalraza1/fabric-faraza.git
-Set-Location .\fabric-faraza\fabric-demos\14-fabric-app-usenergy
+git clone https://github.com/fazalraza1/fabric-faraza-development.git
+Set-Location .\fabric-faraza-development\14-fabric-app-usenergy
 
 # Compile and inspect without deploying
 az bicep build `
@@ -438,7 +548,7 @@ before connecting the application.
 ## Step 8: Restore and validate the application locally
 
 ```powershell
-Set-Location .\fabric-faraza\fabric-demos\14-fabric-app-usenergy
+Set-Location .\fabric-faraza-development\14-fabric-app-usenergy
 npm install
 npm run typecheck
 npm run build
@@ -452,8 +562,10 @@ and do not create nested lockfiles.
 
 ## Step 9: Connect the app to the Lakehouse SQL analytics endpoint
 
-The repository does not contain fabricated workspace IDs, Lakehouse IDs, connector metadata, or
-query results. Add the connector only after your Lakehouse exists.
+This checkout already includes the `stateenergylakehouse` connector and generated entities for
+an existing environment. Inspect them before reuse; they are not portable defaults for a new
+workspace. For a fresh deployment, discover and verify your own Lakehouse before rebinding.
+Do not invent identifiers, connector metadata, or query results.
 
 ```powershell
 npx rayfin login
@@ -469,24 +581,35 @@ npx rayfin connector search "<LAKEHOUSE_DISPLAY_NAME>" `
 Confirm exactly one result and verify its `workspaceName`, `displayName`, `workspaceId`,
 `itemId`, and `connectorType`.
 
-The repository includes the typed, read-only connector entities and the application adapter for
-the five Gold tables. Replace `<FABRIC_WORKSPACE_ID>` and `<LAKEHOUSE_ITEM_ID>` in
-`rayfin/rayfin.yml` with the exact IDs from the verified result.
+Use the exact IDs from the verified result:
 
 ```powershell
-npx rayfin connector inspect --name stateenergylakehouse
+npx rayfin connector add `
+  --type fabric-sqlanalytics `
+  --workspace-id <WORKSPACE_ID> `
+  --item-id <LAKEHOUSE_ITEM_ID> `
+  --name stateenergylakehouse
 ```
 
 Then:
 
-1. Confirm the connector lists the five required Gold entities.
-2. Inspect one row from each entity and verify its schema matches the generated entity classes
-   under `rayfin/connectors/stateenergylakehouse/`.
-3. Repeat the application validation commands.
+1. Install the exact version-pinned frontend packages printed by the command.
+2. Inspect the connector:
 
-Generated connector discovery metadata is environment-specific and intentionally excluded from
-source control. Until the placeholder IDs are replaced with a real Lakehouse, connector operations
-fail explicitly and the app does not invent business values.
+   ```powershell
+   npx rayfin connector inspect --name stateenergylakehouse
+   ```
+
+3. Inspect one row from each required Gold entity before consuming its fields.
+4. Follow the installed connector package documentation to generate typed entities for only the
+   five Gold tables.
+5. Wire the generated schema into `packages/frontend/src/lib/connectors.ts`.
+6. Implement the `EnergyDataProvider` adapter using the verified generated entity fields.
+7. Update `packages/frontend/src/lib/energy-provider.registration.ts` with the alias and adapter.
+8. Repeat the application validation commands.
+
+Until this real connector is configured, the app displays an actionable setup-required state and
+does not invent business values.
 
 ## Step 10: Run the protected app locally
 
@@ -523,7 +646,8 @@ Review:
 - Protected static hosting.
 - Fabric authentication enabled.
 - Password authentication disabled.
-- The `stateEnergyLakehouse` connector.
+- The verified `stateenergylakehouse` connector.
+- Application-authenticated Functions scaffold; do not publish the starter as the Ask Energy integration.
 - No unexpected database or service creation.
 
 ### Deploy
@@ -553,6 +677,12 @@ performed as part of project generation or validation.
 4. **State detail** — period-by-period metrics for a selected state.
 5. **Fuel detail** — generation, mix, and fuel-intensity metrics.
 6. **Methodology and quality** — formulas, lineage, freshness, and completeness.
+7. **Power BI analytics** — configured secure report frame and executive-dashboard link.
+8. **Business context** — reviewed ontology design and matching loaded Gold observations,
+   explicitly not a live ontology traversal.
+9. **Ask Energy** — suggested questions and source context; in-app submission stays disabled
+   until the generated, authorized provider is connected.
+10. **Learning center** — seven labs and a guided cross-experience journey.
 
 ## Metric definitions
 

@@ -1,0 +1,8 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/page/2.1.0/schema.json",
+  "name": "e2aa2371857845f595b1",
+  "displayName": "Executive overview",
+  "displayOption": "FitToPage",
+  "height": 720,
+  "width": 1280
+}

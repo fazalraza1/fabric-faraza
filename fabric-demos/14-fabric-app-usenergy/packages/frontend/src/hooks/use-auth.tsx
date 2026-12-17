@@ -47,6 +47,11 @@ export function AuthProvider({
 
   useEffect(() => {
     let cancelled = false;
+    const timer = setTimeout(() => {
+      cancelled = true;
+      setError(new Error('Session resolution timed out. Check the Fabric connection, then sign in again.'));
+      setIsLoading(false);
+    }, 30_000);
 
     (async () => {
       try {
@@ -58,12 +63,14 @@ export function AuthProvider({
           setError(err instanceof Error ? err : new Error(String(err)));
         }
       } finally {
+        clearTimeout(timer);
         if (!cancelled) setIsLoading(false);
       }
     })();
 
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [rayfinAuthService]);
 

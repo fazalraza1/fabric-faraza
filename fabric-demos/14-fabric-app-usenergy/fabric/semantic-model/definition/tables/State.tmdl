@@ -1,0 +1,19 @@
+/// gold.dim_state; grain: state_code. UNBOUND authoring template.
+table 'State'
+
+	column state_code
+		dataType: string
+		sourceColumn: state_code
+		summarizeBy: none
+		isHidden
+
+	column state_name
+		dataType: string
+		sourceColumn: state_name
+		summarizeBy: none
+
+	column census_state_fips
+		dataType: string
+		sourceColumn: census_state_fips
+		summarizeBy: none
+		isHidden

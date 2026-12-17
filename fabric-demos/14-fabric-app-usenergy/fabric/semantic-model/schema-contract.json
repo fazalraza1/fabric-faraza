@@ -1,0 +1,331 @@
+{
+  "status": "LOCAL_MODEL_SOURCE_CONTRACT_NOT_BOUND_OR_RUNTIME_VERIFIED",
+  "tables": {
+    "gold.dim_state": {
+      "grain": [
+        "state_code"
+      ],
+      "source_kind": "new_star_table",
+      "columns": [
+        {
+          "name": "state_code",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "state_name",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "census_state_fips",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        }
+      ]
+    },
+    "gold.dim_month": {
+      "grain": [
+        "month_key"
+      ],
+      "source_kind": "new_star_table",
+      "columns": [
+        {
+          "name": "month_key",
+          "spark_type": "int",
+          "tmdl_type": "int64"
+        },
+        {
+          "name": "period",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "month_start",
+          "spark_type": "date",
+          "tmdl_type": "dateTime"
+        },
+        {
+          "name": "year",
+          "spark_type": "int",
+          "tmdl_type": "int64"
+        },
+        {
+          "name": "month_number",
+          "spark_type": "int",
+          "tmdl_type": "int64"
+        }
+      ]
+    },
+    "gold.dim_fuel": {
+      "grain": [
+        "fuel_code"
+      ],
+      "source_kind": "new_star_table",
+      "columns": [
+        {
+          "name": "fuel_code",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "fuel_name",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "fuel_group",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "is_renewable",
+          "spark_type": "boolean",
+          "tmdl_type": "boolean"
+        },
+        {
+          "name": "is_noncombustion",
+          "spark_type": "boolean",
+          "tmdl_type": "boolean"
+        },
+        {
+          "name": "is_fossil",
+          "spark_type": "boolean",
+          "tmdl_type": "boolean"
+        },
+        {
+          "name": "is_combustible",
+          "spark_type": "boolean",
+          "tmdl_type": "boolean"
+        },
+        {
+          "name": "is_storage",
+          "spark_type": "boolean",
+          "tmdl_type": "boolean"
+        },
+        {
+          "name": "classification_version",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        }
+      ]
+    },
+    "gold.fact_generation": {
+      "grain": [
+        "month_key",
+        "state_code",
+        "fuel_code"
+      ],
+      "source_kind": "new_star_table",
+      "columns": [
+        {
+          "name": "month_key",
+          "spark_type": "int",
+          "tmdl_type": "int64"
+        },
+        {
+          "name": "state_code",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "fuel_code",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "generation_mwh",
+          "spark_type": "double",
+          "tmdl_type": "double"
+        },
+        {
+          "name": "consumption_mmbtu",
+          "spark_type": "double",
+          "tmdl_type": "double"
+        },
+        {
+          "name": "generation_status",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "source_units_json",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "source_url",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "batch_id",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "ingested_at_utc",
+          "spark_type": "timestamp",
+          "tmdl_type": "dateTime"
+        }
+      ]
+    },
+    "gold.fact_retail_sales": {
+      "grain": [
+        "month_key",
+        "state_code"
+      ],
+      "source_kind": "new_star_table",
+      "columns": [
+        {
+          "name": "month_key",
+          "spark_type": "int",
+          "tmdl_type": "int64"
+        },
+        {
+          "name": "state_code",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "retail_sales_mwh",
+          "spark_type": "double",
+          "tmdl_type": "double"
+        },
+        {
+          "name": "retail_sales_status",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "source_units_json",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "source_url",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "batch_id",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "ingested_at_utc",
+          "spark_type": "timestamp",
+          "tmdl_type": "dateTime"
+        }
+      ]
+    },
+    "gold.fact_population": {
+      "grain": [
+        "state_code",
+        "estimate_year",
+        "vintage"
+      ],
+      "source_kind": "new_star_table",
+      "columns": [
+        {
+          "name": "state_code",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "estimate_year",
+          "spark_type": "int",
+          "tmdl_type": "int64"
+        },
+        {
+          "name": "vintage",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "population",
+          "spark_type": "bigint",
+          "tmdl_type": "int64"
+        },
+        {
+          "name": "source_url",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "batch_id",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "ingested_at_utc",
+          "spark_type": "timestamp",
+          "tmdl_type": "dateTime"
+        }
+      ]
+    },
+    "gold.gold_data_freshness": {
+      "grain": [
+        "dataset_name"
+      ],
+      "source_kind": "existing_serving_table",
+      "columns": [
+        {
+          "name": "dataset_name",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "source",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "latest_available_period",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "latest_selected_period",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "earliest_selected_period",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "retrieved_at_utc",
+          "spark_type": "timestamp",
+          "tmdl_type": "dateTime"
+        },
+        {
+          "name": "expected_jurisdictions",
+          "spark_type": "int",
+          "tmdl_type": "int64"
+        },
+        {
+          "name": "actual_jurisdictions",
+          "spark_type": "int",
+          "tmdl_type": "int64"
+        },
+        {
+          "name": "completeness_pct",
+          "spark_type": "double",
+          "tmdl_type": "double"
+        },
+        {
+          "name": "status",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "notes",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        }
+      ]
+    }
+  }
+}

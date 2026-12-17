@@ -1,0 +1,77 @@
+{
+  "status": "UNBOUND_AUTHORING_TEMPLATE_NOT_A_FABRIC_API_PAYLOAD",
+  "intended_storage_mode": "DirectLake",
+  "workspace_id": null,
+  "lakehouse_id": null,
+  "semantic_model_id": null,
+  "tables": {
+    "State": {
+      "schema": "gold",
+      "entity": "dim_state",
+      "grain": [
+        "state_code"
+      ],
+      "disconnected": false
+    },
+    "Month": {
+      "schema": "gold",
+      "entity": "dim_month",
+      "grain": [
+        "month_key"
+      ],
+      "disconnected": false
+    },
+    "Fuel": {
+      "schema": "gold",
+      "entity": "dim_fuel",
+      "grain": [
+        "fuel_code"
+      ],
+      "disconnected": false
+    },
+    "Generation": {
+      "schema": "gold",
+      "entity": "fact_generation",
+      "grain": [
+        "month_key",
+        "state_code",
+        "fuel_code"
+      ],
+      "disconnected": false
+    },
+    "Retail Sales": {
+      "schema": "gold",
+      "entity": "fact_retail_sales",
+      "grain": [
+        "month_key",
+        "state_code"
+      ],
+      "disconnected": false
+    },
+    "Population": {
+      "schema": "gold",
+      "entity": "fact_population",
+      "grain": [
+        "state_code",
+        "estimate_year",
+        "vintage"
+      ],
+      "disconnected": false
+    },
+    "Data Quality": {
+      "schema": "gold",
+      "entity": "gold_data_freshness",
+      "grain": [
+        "dataset_name"
+      ],
+      "disconnected": true
+    }
+  },
+  "binding_gate": [
+    "User approves verified deployment target and source schema.",
+    "All six Delta tables published and fact batch IDs reconciled.",
+    "Verify existing gold.gold_data_freshness schema and snapshot separately; it is not star-run health.",
+    "Author real source expression/partitions using verified runtime contract.",
+    "Deserialize with Microsoft TOM/TMDL; execute DAX acceptance queries before binding app."
+  ]
+}
