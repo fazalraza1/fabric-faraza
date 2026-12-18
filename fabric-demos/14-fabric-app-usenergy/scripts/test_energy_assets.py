@@ -158,6 +158,24 @@ class CensusConfigurationTests(unittest.TestCase):
 
 
 class TransformationTests(unittest.TestCase):
+    def test_live_eia_unit_scales_and_missing_units(self):
+        helpers = [build.energy_unit_factor]
+        for nb in (build.GOLD, build.STAR):
+            helpers.append(functions_from_notebook(nb, ["energy_unit_factor"])["energy_unit_factor"])
+        for factor in helpers:
+            for unit, target, value, expected in [
+                ("thousand megawatthours", "MWh", 2.5, 2500.0),
+                ("million kilowatt hours", "MWh", 2.5, 2500.0),
+                ("million MMBtu", "MMBtu", 0.02, 20000.0),
+                ("MWh", "MWh", -5, -5.0),
+                ("million Btu", "MMBtu", 7, 7.0),
+            ]:
+                self.assertEqual(value * factor(unit, target), expected)
+            for unit, target in [(None, "MWh"), ("", "MWh"), ("MW", "MWh"),
+                                 ("million MMBtu", "MWh"), ("MWh", "unknown")]:
+                with self.assertRaises(ValueError):
+                    factor(unit, target)
+
     def test_month_window_across_year_boundary(self):
         periods = ingest._month_sequence("2025-04", 8)
         self.assertEqual(periods[0], "2024-09")
@@ -241,7 +259,7 @@ class AssetContractTests(unittest.TestCase):
         self.assertIn("publish_star_schema = False", text)
         publication = text.index("if publish_star_schema:")
         for check in ["validate_reconciliation(row", "require_finite(leaf", "left_anti",
-                      "unit.isNull()", "All inputs must describe the same Bronze ingestion batch",
+                      "energy_unit_factor(unit, target)", "All inputs must describe the same Bronze ingestion batch",
                       "require_key(frame, STAR_GRAINS"]:
             self.assertLess(text.index(check), publication)
         self.assertNotIn('saveAsTable("gold.gold_', text)

@@ -61,6 +61,18 @@ and pumped storage in carbon-free; notebook 04 deliberately does not.
   and EIA source-unit JSON. Census URL identifies vintage/dataset; estimate year
   and vintage are retained explicitly. Original variable/config is in Bronze metadata.
 
+Silver retains source-scale numeric values and the raw row-level unit labels.
+Both Gold notebooks normalize generation and retail sales to MWh, and fuel input
+to MMBtu, using an explicit shared conversion policy. In particular,
+`thousand megawatthours` and `million kilowatt hours` multiply by 1,000;
+`million MMBtu` multiplies by 1,000,000. Already normalized MWh/MMBtu values
+remain unchanged. Missing or incompatible units on a nonnull value fail closed;
+optional all-null fuel input remains null. Do not normalize Silver independently
+without changing both downstream consumers: that would double-scale the data.
+The existing serving tables take state generation from EIA's reported `ALL`
+row, rather than summing overlapping fuel totals/subtypes. The additive star
+instead requires its explicitly disjoint buckets to reconcile to that same total.
+
 Policy `demo14-operational-v1` chooses **one disjoint bucket level**:
 `COW PEL PC NG OOG NUC HYC HPS WND SUN GEO WWW WAS OTH`.
 `COW` includes all coal products: do not add `COL`, waste-coal, or coal subtypes.
@@ -87,7 +99,10 @@ batch/snapshot, unequal/nonconsecutive eight-month windows, or incomplete covera
 fail **before the star publication boundary**. Suppressed required generation/retail
 is a failure, never silently zero-filled. Missing fuel-input Btu may remain null.
 This intentionally strict gate may require source remediation or reviewed policy
-changes on real data; it has not been exercised on live Spark data.
+changes on real data. A successful serving-table refresh does not imply this
+stricter additive-star gate passes: real EIA rows can have missing generation
+even when the ALL total is reported. Preserve those missing values and inspect
+their reconciliation impact; never zero-fill them or relax the gate just to deploy.
 
 ## Data Quality — existing serving-table source, disconnected
 
