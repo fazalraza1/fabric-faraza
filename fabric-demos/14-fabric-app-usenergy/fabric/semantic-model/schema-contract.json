@@ -170,6 +170,75 @@
         }
       ]
     },
+    "gold.fact_generation_totals": {
+      "grain": [
+        "month_key",
+        "state_code"
+      ],
+      "source_kind": "new_star_table",
+      "columns": [
+        {
+          "name": "month_key",
+          "spark_type": "int",
+          "tmdl_type": "int64"
+        },
+        {
+          "name": "state_code",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "reported_generation_mwh",
+          "spark_type": "double",
+          "tmdl_type": "double"
+        },
+        {
+          "name": "expected_fuel_count",
+          "spark_type": "int",
+          "tmdl_type": "int64"
+        },
+        {
+          "name": "reported_fuel_count",
+          "spark_type": "int",
+          "tmdl_type": "int64"
+        },
+        {
+          "name": "reported_components_mwh",
+          "spark_type": "double",
+          "tmdl_type": "double"
+        },
+        {
+          "name": "reconciliation_delta_mwh",
+          "spark_type": "double",
+          "tmdl_type": "double"
+        },
+        {
+          "name": "reconciliation_status",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "source_units_json",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "source_url",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "batch_id",
+          "spark_type": "string",
+          "tmdl_type": "string"
+        },
+        {
+          "name": "ingested_at_utc",
+          "spark_type": "timestamp",
+          "tmdl_type": "dateTime"
+        }
+      ]
+    },
     "gold.fact_retail_sales": {
       "grain": [
         "month_key",

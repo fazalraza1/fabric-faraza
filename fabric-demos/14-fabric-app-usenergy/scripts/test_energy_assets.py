@@ -205,6 +205,26 @@ class TransformationTests(unittest.TestCase):
             with self.subTest(total=total, parts=parts), self.assertRaises(ValueError):
                 build.validate_reconciliation(total, parts)
 
+    def test_missing_fuel_values_preserve_reported_total_and_expose_coverage(self):
+        helpers = [build.generation_quality, functions_from_notebook(
+            build.STAR, ["validate_reconciliation", "generation_quality"])["generation_quality"]]
+        for quality in helpers:
+            result = quality(9367415.19, [9126769.61, None])
+            self.assertEqual(result["expected_fuel_count"], 2)
+            self.assertEqual(result["reported_fuel_count"], 1)
+            self.assertAlmostEqual(result["reported_components_mwh"], 9126769.61)
+            self.assertAlmostEqual(result["reconciliation_delta_mwh"], 240645.58)
+            self.assertEqual(result["reconciliation_status"], "incomplete")
+            empty = quality(100.0, [None, None])
+            self.assertIsNone(empty["reported_components_mwh"])
+            self.assertIsNone(empty["reconciliation_delta_mwh"])
+            self.assertEqual(empty["reported_fuel_count"], 0)
+            self.assertEqual(quality(95.0, [100.0, -5.0])["reconciliation_status"], "reconciled")
+            for total, parts in [(100.0, [90.0, 0.0]), (None, [None]),
+                                 (100.0, [float("nan"), None]), (100.0, [float("inf"), None])]:
+                with self.subTest(total=total, parts=parts), self.assertRaises(ValueError):
+                    quality(total, parts)
+
     def test_disjoint_fuel_policy_and_operational_carbon_flags(self):
         policy = {row[0]: row for row in build.FUEL_POLICY}
         self.assertEqual(len(policy), len(build.FUEL_POLICY))
@@ -258,7 +278,7 @@ class AssetContractTests(unittest.TestCase):
         text = source(build.STAR)
         self.assertIn("publish_star_schema = False", text)
         publication = text.index("if publish_star_schema:")
-        for check in ["validate_reconciliation(row", "require_finite(leaf", "left_anti",
+        for check in ["generation_quality(row", "require_finite(leaf", "left_anti",
                       "energy_unit_factor(unit, target)", "All inputs must describe the same Bronze ingestion batch",
                       "require_key(frame, STAR_GRAINS"]:
             self.assertLess(text.index(check), publication)
@@ -280,7 +300,7 @@ class AssetContractTests(unittest.TestCase):
     def test_schema_contract_and_tmdl_column_mapping(self):
         assets = build.analytical_assets()
         contract = json.loads(assets["fabric/semantic-model/schema-contract.json"])
-        self.assertEqual(len(contract["tables"]), 7)
+        self.assertEqual(len(contract["tables"]), 8)
         for physical, columns in build.MODEL_SCHEMA.items():
             name = build.SEMANTIC_TABLES[physical]
             tmdl = assets[f"fabric/semantic-model/definition/tables/{name}.tmdl"]
@@ -331,13 +351,13 @@ class AssetContractTests(unittest.TestCase):
         self.assertEqual(build.QUALITY_MEASURES["Latest Retrieval UTC"][0],
                          "MAX('Data Quality'[retrieved_at_utc])")
 
-    def test_six_single_direction_relationships_no_fact_fact_or_population_month(self):
+    def test_single_direction_relationships_no_fact_fact_or_population_month(self):
         text = build.analytical_assets()["fabric/semantic-model/definition/relationships.tmdl"]
-        self.assertEqual(text.count("relationship "), 6)
-        self.assertEqual(text.count("crossFilteringBehavior: oneDirection"), 6)
+        self.assertEqual(text.count("relationship "), 8)
+        self.assertEqual(text.count("crossFilteringBehavior: oneDirection"), 8)
         self.assertNotIn("bothDirections", text)
         self.assertEqual(re.findall(r"toColumn: '([^']+)'", text),
-                         ["Month", "State", "Fuel", "Month", "State", "State"])
+                         ["Month", "State", "Fuel", "Month", "State", "Month", "State", "State"])
         self.assertNotIn("Population_Month", text)
 
     def test_measures_have_ratio_population_and_month_guards(self):
@@ -346,6 +366,11 @@ class AssetContractTests(unittest.TestCase):
             self.assertIn("DIVIDE", measures[name][0])
             self.assertNotIn("AVERAGE", measures[name][0])
         self.assertIn("REMOVEFILTERS('Fuel')", measures["All Fuel Net Generation MWh"][0])
+        self.assertIn("'Generation Totals'[reported_generation_mwh]",
+                      measures["All Fuel Net Generation MWh"][0])
+        self.assertIn("ISCROSSFILTERED('Fuel')", measures["Net Generation MWh"][0])
+        self.assertIn("[Fuel Generation Coverage] = 1", measures["Complete Fuel Generation MWh"][0])
+        self.assertIn("[Complete Fuel Generation MWh]", measures["Generation Mix Share"][0])
         self.assertIn("HASONEVALUE('Population'[estimate_year])", measures["Population Snapshot"][0])
         self.assertIn("HASONEVALUE('Population'[vintage])", measures["Population Snapshot"][0])
         self.assertNotIn("Month", measures["Population Snapshot"][0])
@@ -353,6 +378,7 @@ class AssetContractTests(unittest.TestCase):
         self.assertIn("HASONEVALUE('Month'[month_start])", measures["Retail Month over Month"][0])
         self.assertIn("COUNTROWS(_window) = 3", measures["Retail Trailing 3 Month Average MWh"][0])
         for name in ["Combustible Input MMBtu", "Matched Combustible Generation MWh"]:
+            self.assertIn("[Combustible Input Coverage] = 1", measures[name][0])
             self.assertIn("is_combustible", measures[name][0])
             self.assertIn("NOT ISBLANK('Generation'[consumption_mmbtu])", measures[name][0])
             self.assertIn("'Generation'[generation_mwh] > 0", measures[name][0])
