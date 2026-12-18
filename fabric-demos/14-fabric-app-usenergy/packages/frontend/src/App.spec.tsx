@@ -5,8 +5,9 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, it, expect, vi } from 'vitest';
+import { formatValue, type DataTable } from '@microsoft/fabric-visuals-core';
 
 import App from '@/App';
 import type { EnergySnapshot } from '@/lib/energy-model';
@@ -18,8 +19,16 @@ const { loadSnapshot, registration } = vi.hoisted(() => ({
 
 vi.mock('@microsoft/fabric-visuals/embeddable', () => ({
   useCssTheme: () => ({}),
-  EmbeddableVegaVisual: ({ spec }: { spec: { description: string } }) => (
-    <div role="img" aria-label={spec.description} />
+  EmbeddableVegaVisual: ({ spec, data }: { spec: { description: string }; data: DataTable }) => (
+    <div role="img" aria-label={spec.description}>
+      {data.rows.map((row, rowIndex) => (
+        <div key={rowIndex}>
+          {row.map((value, index) => (
+            <span key={index}>{String(formatValue(value, data.columns[index].format))}</span>
+          ))}
+        </div>
+      ))}
+    </div>
   ),
 }));
 
@@ -110,5 +119,27 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: page }));
 
     expect(screen.getByRole('img', { name: description })).toBeInTheDocument();
+  });
+
+  it('formats chart source values with grouping and decimal precision', async () => {
+    registration.configured = true;
+    loadSnapshot.mockResolvedValue({
+      ...chartSnapshot,
+      nationalMonthSummary: [{
+        ...chartSnapshot.nationalMonthSummary[0],
+        retailSalesMwh: 1234567.89,
+        retailSalesMomPct: -2.35,
+      }],
+    });
+    render(<App />);
+    await screen.findByText('A comparable view across every state and DC');
+
+    fireEvent.click(screen.getByRole('button', { name: '8-month trends' }));
+
+    const chart = within(screen.getByRole('img', {
+      name: 'Eight-month national electricity retail sales trend',
+    }));
+    expect(chart.getByText('1,234,568')).toBeInTheDocument();
+    expect(chart.getByText('-2.4')).toBeInTheDocument();
   });
 });

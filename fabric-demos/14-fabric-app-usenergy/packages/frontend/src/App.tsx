@@ -57,8 +57,8 @@ const trendSpec: VisualizationSpec = {
     },
     tooltip: [
       { field: 'period', type: 'ordinal', title: 'Month' },
-      { field: 'retailSalesMwh', type: 'quantitative', title: 'Retail sales', format: ',.0f' },
-      { field: 'retailSalesMomPct', type: 'quantitative', title: 'MoM', format: '.1f' },
+      { field: 'retailSalesMwh', type: 'quantitative', title: 'Retail sales' },
+      { field: 'retailSalesMomPct', type: 'quantitative', title: 'MoM' },
     ],
   },
 };
@@ -85,9 +85,8 @@ const stateComparisonSpec: VisualizationSpec = {
         field: 'electricityConsumptionKwhPerPerson',
         type: 'quantitative',
         title: 'kWh/person',
-        format: ',.0f',
       },
-      { field: 'carbonFreeSharePct', type: 'quantitative', title: 'Carbon-free', format: '.1f' },
+      { field: 'carbonFreeSharePct', type: 'quantitative', title: 'Carbon-free' },
     ],
   },
 };
@@ -102,13 +101,12 @@ const fuelSpec: VisualizationSpec = {
     color: { field: 'fuelCategory', type: 'nominal', title: 'Fuel category' },
     tooltip: [
       { field: 'fuelName', type: 'nominal', title: 'Fuel' },
-      { field: 'generationMwh', type: 'quantitative', title: 'Generation', format: ',.0f' },
-      { field: 'generationMixPct', type: 'quantitative', title: 'Mix', format: '.1f' },
+      { field: 'generationMwh', type: 'quantitative', title: 'Generation' },
+      { field: 'generationMixPct', type: 'quantitative', title: 'Mix' },
       {
         field: 'fuelIntensityMmbtuPerMwh',
         type: 'quantitative',
         title: 'Intensity (MMBtu/MWh)',
-        format: '.2f',
       },
     ],
   },
@@ -758,8 +756,8 @@ function nationalTrendTable(snapshot: EnergySnapshot): DataTable {
   return {
     columns: [
       { name: 'period', displayName: 'Month' },
-      { name: 'retailSalesMwh', displayName: 'Retail sales (MWh)', format: ',.0f' },
-      { name: 'retailSalesMomPct', displayName: 'Month-over-month (%)', format: '.1f' },
+      { name: 'retailSalesMwh', displayName: 'Retail sales (MWh)', format: '#,0' },
+      { name: 'retailSalesMomPct', displayName: 'Month-over-month (%)', format: '0.0' },
     ],
     rows: snapshot.nationalMonthSummary.map((row) => [row.period, row.retailSalesMwh, row.retailSalesMomPct]),
   };
@@ -770,8 +768,8 @@ function stateComparisonTable(rows: StateMonthElectricity[]): DataTable {
     columns: [
       { name: 'stateCode', displayName: 'State code' },
       { name: 'stateName', displayName: 'State' },
-      { name: 'electricityConsumptionKwhPerPerson', displayName: 'Consumption (kWh/person)', format: ',.0f' },
-      { name: 'carbonFreeSharePct', displayName: 'Carbon-free share (%)', format: '.1f' },
+      { name: 'electricityConsumptionKwhPerPerson', displayName: 'Consumption (kWh/person)', format: '#,0' },
+      { name: 'carbonFreeSharePct', displayName: 'Carbon-free share (%)', format: '0.0' },
     ],
     rows: rows.map((row) => [row.stateCode, row.stateName, row.electricityConsumptionKwhPerPerson, row.carbonFreeSharePct]),
   };
@@ -782,9 +780,9 @@ function fuelTable(rows: EnergySnapshot['stateMonthEnergy']): DataTable {
     columns: [
       { name: 'fuelName', displayName: 'Fuel' },
       { name: 'fuelCategory', displayName: 'Category' },
-      { name: 'generationMwh', displayName: 'Generation (MWh)', format: ',.0f' },
-      { name: 'generationMixPct', displayName: 'Generation mix (%)', format: '.1f' },
-      { name: 'fuelIntensityMmbtuPerMwh', displayName: 'Fuel intensity (MMBtu/MWh)', format: '.2f' },
+      { name: 'generationMwh', displayName: 'Generation (MWh)', format: '#,0' },
+      { name: 'generationMixPct', displayName: 'Generation mix (%)', format: '0.0' },
+      { name: 'fuelIntensityMmbtuPerMwh', displayName: 'Fuel intensity (MMBtu/MWh)', format: '0.00' },
     ],
     rows: rows.map((row) => [row.fuelName, row.fuelCategory, row.generationMwh, row.generationMixPct, row.fuelIntensityMmbtuPerMwh]),
   };

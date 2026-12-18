@@ -720,6 +720,8 @@ becomes MMBtu (multiply by 1,000,000). Raw unit labels remain in provenance.
 Unsupported units fail rather than silently producing mis-scaled values.
 State/national generation and fuel-mix denominators use the reported EIA `ALL`
 total. Never sum all returned fuel rows: they contain overlapping totals and subtypes.
+Chart number formats belong to the visual DataTable column metadata and use
+VBA/ECMA-376 patterns (`#,0`, `0.0`, `0.00`), not D3 format strings.
 
 ## Security design
 
