@@ -1,11 +1,18 @@
 # Demo14 analytical foundation — local, unbound authoring assets
 
-**Nothing here is deployed.** No item IDs, credentials, permissions, model binding,
+**The checked-in assets are portable, not an environment binding.** No item IDs, credentials, permissions, model binding,
 refresh schedule, REST deployment envelope, or fabricated source connection is supplied.
 The TMDL folder is an intentionally **incomplete, unbound authoring template**:
-seven tables, typed source-column mappings, six relationships, and explicit DAX measures.
+eight tables, typed source-column mappings, eight relationships, and explicit DAX measures.
 It has **no partitions or data-source expression** and is not a ready-to-import PBIP
 project. Do not send it directly to `createItem`/`updateDefinition`.
+
+A bound Direct Lake deployment has been refreshed and verified in the approved pilot:
+all 28 measures executed, all 5,712 state/month/fuel combinations were checked
+(3,909 reported values and 1,803 null values), and 99 negative pumped-storage values
+were preserved. Reported totals reconcile across the eight-month window, and population
+is not multiplied by the number of months. These are pilot validation results, not
+hard-coded source counts or a substitute for validating a new deployment.
 
 ## Reproduce and check locally
 
@@ -26,7 +33,7 @@ run Spark/Delta, or prove service compatibility; no such tooling is installed by
 
 ## Physical schema for ontology/app authors
 
-All six tables are **new** schema-enabled Lakehouse Delta tables under `gold`;
+All seven tables are **new** schema-enabled Lakehouse Delta tables under `gold`;
 the exact typed columns are also in `schema-contract.json`.
 
 | Table | Grain/key | Other columns |
@@ -35,11 +42,12 @@ the exact typed columns are also in `schema-contract.json`.
 | `dim_month` | `month_key` int, YYYYMM | `period` string YYYY-MM, `month_start` date, `year`, `month_number` ints |
 | `dim_fuel` | `fuel_code` string | `fuel_name`, `fuel_group`, `classification_version` strings; `is_renewable`, `is_noncombustion`, `is_fossil`, `is_combustible`, `is_storage` booleans |
 | `fact_generation` | `month_key`, `state_code`, `fuel_code` | `generation_mwh`, `consumption_mmbtu` doubles; `generation_status`, `source_units_json`, `source_url`, `batch_id` strings; `ingested_at_utc` timestamp |
+| `fact_generation_totals` | `month_key`, `state_code` | Reported EIA ALL generation; expected/reported fuel counts; observed component sum, reconciliation delta/status; source provenance |
 | `fact_retail_sales` | `month_key`, `state_code` | `retail_sales_mwh` double; `retail_sales_status`, `source_units_json`, `source_url`, `batch_id` strings; `ingested_at_utc` timestamp |
 | `fact_population` | `state_code`, `estimate_year` int, `vintage` string | `population` long; `source_url`, `batch_id` strings; `ingested_at_utc` timestamp |
 
 Dimension-to-fact relationships are one-to-many, single direction. State relates to
-all three facts; Month to generation and retail; Fuel only to generation.
+all four facts; Month to generation, reported generation totals, and retail; Fuel only to generation.
 **No fact-to-fact relationship; no Month-to-Population relationship.** Do not join
 population onto fuel rows and sum it. Physical fact keys remain hidden in the model;
 State's `state_name` and Fuel's `fuel_name` are the browsing attributes.
@@ -71,7 +79,7 @@ optional all-null fuel input remains null. Do not normalize Silver independently
 without changing both downstream consumers: that would double-scale the data.
 The existing serving tables take state generation from EIA's reported `ALL`
 row, rather than summing overlapping fuel totals/subtypes. The additive star
-instead requires its explicitly disjoint buckets to reconcile to that same total.
+stores that total separately rather than reconstructing it from incomplete fuel rows.
 
 Policy `demo14-operational-v1` chooses **one disjoint bucket level**:
 `COW PEL PC NG OOG NUC HYC HPS WND SUN GEO WWW WAS OTH`.
@@ -92,21 +100,30 @@ of zero greenhouse gases. **Noncombustion does not mean zero operational emissio
 geothermal can release naturally occurring gases and hydro reservoirs can emit gases.
 Biomass combustion is not assumed carbon-free. Net shares
 can exceed 100% or be negative when storage net generation is negative; do not clamp.
-Disjoint bucket totals must reconcile to EIA ALL for **each** state/month within
-max(1 MWh, 0.1% of abs(ALL)). Missing required reported values, unsupported units,
-unknown codes, duplicates, orphan keys, nonfinite values, invalid population, mixed
-batch/snapshot, unequal/nonconsecutive eight-month windows, or incomplete coverage
-fail **before the star publication boundary**. Suppressed required generation/retail
-is a failure, never silently zero-filled. Missing fuel-input Btu may remain null.
-This intentionally strict gate may require source remediation or reviewed policy
-changes on real data. A successful serving-table refresh does not imply this
-stricter additive-star gate passes: real EIA rows can have missing generation
-even when the ALL total is reported. Preserve those missing values and inspect
-their reconciliation impact; never zero-fill them or relax the gate just to deploy.
+The approved missing-data policy preserves missing and suppressed fuel generation
+as null. Absent state/month/fuel combinations are explicit null rows with status
+`absent`, not inferred zeroes. Their batch/source provenance comes from that
+state/month's reported ALL row; no fuel-specific observation is invented.
+`fact_generation_totals` records expected/reported fuel counts, the sum of known
+components, and the difference from reported ALL as a diagnostic, never residual
+generation. Entirely unknown components have a null observed sum and delta.
+Only fully reported component sets must reconcile within
+max(1 MWh, 0.1% of abs(ALL)); mismatches still fail before publication.
+Incomplete sets are labeled `incomplete`, never `reconciled`.
+
+Fuel-value coverage is zero percent when expected rows exist but none have a reported
+value; it is blank when there are no expected rows. The zero describes observation
+coverage, never imputed energy. The same distinction applies to combustible-input
+coverage.
+
+Reported ALL and retail values remain mandatory. Unsupported units, unknown codes,
+duplicates, orphan keys, nonfinite values, value/status mismatches, invalid population,
+mixed batches/snapshots, unequal/nonconsecutive windows, and incomplete 51-jurisdiction
+coverage still fail before publication. Missing fuel-input Btu stays null.
 
 ## Data Quality — existing serving-table source, disconnected
 
-The seventh model table, **`Data Quality`**, maps to existing
+The eighth model table, **`Data Quality`**, maps to existing
 `gold.gold_data_freshness`; it adds **no physical table or serving-schema change**.
 Its exact source types were checked against `freshness_schema` in the Gold generator:
 
@@ -175,6 +192,14 @@ Gold source labels now derive from the snapshot rather than a hard-coded 2021 la
 
 ## Measure behavior
 
+* With no Fuel filter, **Net Generation MWh** uses the separately reported ALL total.
+  With a Fuel filter it uses **Complete Fuel Generation MWh**, returning BLANK
+  unless every expected selected fuel value is reported. Generation mix uses this
+  completeness-guarded numerator even without a Fuel filter.
+* **Fuel Generation Coverage** is reported values / expected state-month-fuel rows;
+  reported zeroes count as present. **Missing Fuel Value Count** counts nulls.
+  These measures respond to State/Month/Fuel filters, unlike dataset freshness.
+  They must accompany fuel charts and shares. Never interpret BLANK as zero.
 * Ratios are ratios of sums, not averages of row percentages. Shares use net
   all-fuel generation under the current state/month filters; Fuel filters are removed
   only for the denominator. Nonpositive denominators return BLANK.
@@ -182,8 +207,9 @@ Gold source labels now derive from the snapshot rather than a hard-coded 2021 la
   month/fuel filters. Ambiguous year/vintage returns BLANK. Per-resident results over
   multiple selected months are cumulative for those months, not annualized estimates.
   The baseline population can be materially older than the EIA window; display vintage.
-* Combustible intensity uses matched rows with positive generation and non-null
-  nonnegative consumption, excluding nuclear, renewables without combustion, and HPS.
+* Combustible intensity requires **Combustible Input Coverage** of 100%, then uses
+  matched rows with positive generation and non-null nonnegative consumption,
+  excluding nuclear, renewables without combustion, and HPS.
   It is neither whole-grid efficiency nor a whole-grid heat rate. Null consumption
   means unmatched/excluded, not zero; inspect coverage before interpreting intensity.
 * Month is a **monthly dimension**, not a marked daily date table. Previous month/MoM

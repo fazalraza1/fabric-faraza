@@ -1,7 +1,16 @@
 /// gold.fact_generation; grain: month_key, state_code, fuel_code. UNBOUND authoring template.
 table 'Generation'
 
-	measure 'Net Generation MWh' = SUM('Generation'[generation_mwh])
+	measure 'Net Generation MWh' = IF(ISCROSSFILTERED('Fuel'), [Complete Fuel Generation MWh], [All Fuel Net Generation MWh])
+		formatString: #,##0.00
+
+	measure 'Fuel Generation Coverage' = DIVIDE(COALESCE(COUNT('Generation'[generation_mwh]), 0), COUNTROWS('Generation'))
+		formatString: 0.00%
+
+	measure 'Missing Fuel Value Count' = COUNTROWS('Generation') - COUNT('Generation'[generation_mwh])
+		formatString: #,##0
+
+	measure 'Complete Fuel Generation MWh' = IF([Fuel Generation Coverage] = 1, SUM('Generation'[generation_mwh]))
 		formatString: #,##0.00
 
 	measure 'Retail Sales MWh' = SUM('Retail Sales'[retail_sales_mwh])
@@ -31,10 +40,10 @@ table 'Generation'
 	measure 'Pumped Storage Net MWh' = CALCULATE([Net Generation MWh], KEEPFILTERS('Fuel'[is_storage] = TRUE()))
 		formatString: #,##0.00
 
-	measure 'All Fuel Net Generation MWh' = CALCULATE([Net Generation MWh], REMOVEFILTERS('Fuel'))
+	measure 'All Fuel Net Generation MWh' = CALCULATE(SUM('Generation Totals'[reported_generation_mwh]), REMOVEFILTERS('Fuel'))
 		formatString: #,##0.00
 
-	measure 'Generation Mix Share' = IF([All Fuel Net Generation MWh] > 0, DIVIDE([Net Generation MWh], [All Fuel Net Generation MWh]))
+	measure 'Generation Mix Share' = IF([All Fuel Net Generation MWh] > 0, DIVIDE([Complete Fuel Generation MWh], [All Fuel Net Generation MWh]))
 		formatString: 0.00%
 
 	measure 'Renewable Share' = IF([All Fuel Net Generation MWh] > 0, DIVIDE([Renewable MWh], [All Fuel Net Generation MWh]))
@@ -46,11 +55,14 @@ table 'Generation'
 	measure 'Fossil Share' = IF([All Fuel Net Generation MWh] > 0, DIVIDE([Fossil MWh], [All Fuel Net Generation MWh]))
 		formatString: 0.00%
 
-	measure 'Combustible Input MMBtu' = CALCULATE(SUM('Generation'[consumption_mmbtu]), KEEPFILTERS('Fuel'[is_combustible] = TRUE()), KEEPFILTERS('Generation'[generation_mwh] > 0), KEEPFILTERS(NOT ISBLANK('Generation'[consumption_mmbtu])))
+	measure 'Combustible Input MMBtu' = IF([Combustible Input Coverage] = 1, CALCULATE(SUM('Generation'[consumption_mmbtu]), KEEPFILTERS('Fuel'[is_combustible] = TRUE()), KEEPFILTERS('Generation'[generation_mwh] > 0), KEEPFILTERS(NOT ISBLANK('Generation'[consumption_mmbtu]))))
 		formatString: #,##0.00
 
-	measure 'Matched Combustible Generation MWh' = CALCULATE([Net Generation MWh], KEEPFILTERS('Fuel'[is_combustible] = TRUE()), KEEPFILTERS('Generation'[generation_mwh] > 0), KEEPFILTERS(NOT ISBLANK('Generation'[consumption_mmbtu])))
+	measure 'Matched Combustible Generation MWh' = IF([Combustible Input Coverage] = 1, CALCULATE([Complete Fuel Generation MWh], KEEPFILTERS('Fuel'[is_combustible] = TRUE()), KEEPFILTERS('Generation'[generation_mwh] > 0), KEEPFILTERS(NOT ISBLANK('Generation'[consumption_mmbtu]))))
 		formatString: #,##0.00
+
+	measure 'Combustible Input Coverage' = VAR _expected = CALCULATE(COUNTROWS('Generation'), KEEPFILTERS('Fuel'[is_combustible] = TRUE())) VAR _reported = CALCULATE(COUNTROWS('Generation'), KEEPFILTERS('Fuel'[is_combustible] = TRUE()), KEEPFILTERS(NOT ISBLANK('Generation'[generation_mwh])), KEEPFILTERS(NOT ISBLANK('Generation'[consumption_mmbtu]))) RETURN DIVIDE(COALESCE(_reported, 0), _expected)
+		formatString: 0.00%
 
 	measure 'Combustible Intensity MMBtu per MWh' = DIVIDE([Combustible Input MMBtu], [Matched Combustible Generation MWh])
 		formatString: 0.000

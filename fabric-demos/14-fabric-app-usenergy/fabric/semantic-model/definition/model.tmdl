@@ -1,5 +1,6 @@
 model Model
 	culture: en-US
+	defaultPowerBIDataSourceVersion: powerBI_V3
 	sourceQueryCulture: en-US
 	discourageImplicitMeasures
 
@@ -8,5 +9,6 @@ ref table 'Month'
 ref table 'Fuel'
 ref table 'Generation'
 ref table 'Retail Sales'
+ref table 'Generation Totals'
 ref table 'Population'
 ref table 'Data Quality'

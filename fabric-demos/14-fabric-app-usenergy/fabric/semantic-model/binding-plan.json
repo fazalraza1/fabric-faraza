@@ -48,6 +48,15 @@
       ],
       "disconnected": false
     },
+    "Generation Totals": {
+      "schema": "gold",
+      "entity": "fact_generation_totals",
+      "grain": [
+        "month_key",
+        "state_code"
+      ],
+      "disconnected": false
+    },
     "Population": {
       "schema": "gold",
       "entity": "fact_population",
@@ -69,7 +78,8 @@
   },
   "binding_gate": [
     "User approves verified deployment target and source schema.",
-    "All six Delta tables published and fact batch IDs reconciled.",
+    "All seven Delta tables published and fact batch IDs reconciled.",
+    "Missing fuel values remain null; incomplete fuel aggregates are BLANK with explicit coverage.",
     "Verify existing gold.gold_data_freshness schema and snapshot separately; it is not star-run health.",
     "Author real source expression/partitions using verified runtime contract.",
     "Deserialize with Microsoft TOM/TMDL; execute DAX acceptance queries before binding app."

@@ -19,6 +19,20 @@ relationship Generation_Fuel_fuel_code
 	toCardinality: one
 	crossFilteringBehavior: oneDirection
 
+relationship GenerationTotals_Month_month_key
+	fromColumn: 'Generation Totals'.month_key
+	toColumn: 'Month'.month_key
+	fromCardinality: many
+	toCardinality: one
+	crossFilteringBehavior: oneDirection
+
+relationship GenerationTotals_State_state_code
+	fromColumn: 'Generation Totals'.state_code
+	toColumn: 'State'.state_code
+	fromCardinality: many
+	toCardinality: one
+	crossFilteringBehavior: oneDirection
+
 relationship RetailSales_Month_month_key
 	fromColumn: 'Retail Sales'.month_key
 	toColumn: 'Month'.month_key

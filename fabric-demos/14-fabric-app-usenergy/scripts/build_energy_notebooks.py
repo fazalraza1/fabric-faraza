@@ -1436,6 +1436,28 @@ def validate_reconciliation(total, components, absolute_tolerance=1.0, relative_
         raise ValueError("Disjoint operational buckets do not reconcile to EIA ALL.")
 
 
+def generation_quality(total, components):
+    """Keep unknown fuel values unknown; reconcile only fully reported components."""
+    import math
+
+    if total is None or not math.isfinite(total) or not components:
+        raise ValueError("Require a finite reported ALL total and expected fuel buckets.")
+    reported = [value for value in components if value is not None]
+    if any(not math.isfinite(value) for value in reported):
+        raise ValueError("Nonfinite generation is invalid, not missing.")
+    complete = len(reported) == len(components)
+    if complete:
+        validate_reconciliation(total, components)
+    known_sum = sum(reported) if reported else None
+    return {
+        "expected_fuel_count": len(components),
+        "reported_fuel_count": len(reported),
+        "reported_components_mwh": known_sum,
+        "reconciliation_delta_mwh": total - known_sum if known_sum is not None else None,
+        "reconciliation_status": "reconciled" if complete else "incomplete",
+    }
+
+
 # This explicit contract is also the source of the unbound TMDL column mappings.
 # (column, Spark SQL type, TMDL type)
 STAR_SCHEMA = {
@@ -1464,6 +1486,16 @@ STAR_SCHEMA = {
         ("source_url", "string", "string"), ("batch_id", "string", "string"),
         ("ingested_at_utc", "timestamp", "dateTime"),
     ],
+    "fact_generation_totals": [
+        ("month_key", "int", "int64"), ("state_code", "string", "string"),
+        ("reported_generation_mwh", "double", "double"),
+        ("expected_fuel_count", "int", "int64"), ("reported_fuel_count", "int", "int64"),
+        ("reported_components_mwh", "double", "double"),
+        ("reconciliation_delta_mwh", "double", "double"),
+        ("reconciliation_status", "string", "string"),
+        ("source_units_json", "string", "string"), ("source_url", "string", "string"),
+        ("batch_id", "string", "string"), ("ingested_at_utc", "timestamp", "dateTime"),
+    ],
     "fact_retail_sales": [
         ("month_key", "int", "int64"), ("state_code", "string", "string"),
         ("retail_sales_mwh", "double", "double"), ("retail_sales_status", "string", "string"),
@@ -1481,12 +1513,13 @@ STAR_SCHEMA = {
 STAR_GRAINS = {
     "dim_state": ["state_code"], "dim_month": ["month_key"], "dim_fuel": ["fuel_code"],
     "fact_generation": ["month_key", "state_code", "fuel_code"],
+    "fact_generation_totals": ["month_key", "state_code"],
     "fact_retail_sales": ["month_key", "state_code"],
     "fact_population": ["state_code", "estimate_year", "vintage"],
 }
 
 _star_helpers = "\n\n".join(inspect.getsource(fn) for fn in (
-    validate_period_window, validate_reconciliation,
+    validate_period_window, validate_reconciliation, generation_quality,
 ))
 STAR = notebook([
     markdown("""
@@ -1494,12 +1527,14 @@ STAR = notebook([
 
 Run **after 02 and 03**, attached to the same schema-enabled Lakehouse.
 Default `publish_star_schema = False` computes and checks without writing tables.
-Only an explicitly approved run with `True` publishes six **new** `gold.dim_*` /
+Only an explicitly approved run with `True` publishes seven **new** `gold.dim_*` /
 `gold.fact_*` Delta tables. The five existing Gold serving tables are untouched.
 
 Grains and semantic contracts: `../fabric/semantic-model/README.md`.
 This model excludes overlapping EIA aggregates and estimated small-scale solar,
-then reconciles the disjoint operational buckets to EIA ALL for every state/month.
+and preserves missing/suppressed or absent fuel values as null. Reported EIA ALL totals
+are stored separately with fuel coverage and reconciliation diagnostics. Fully reported
+components must still reconcile; incomplete fuel aggregates must return BLANK.
 Pumped storage is signed net generation, not a primary renewable or noncombustion source.
 Bioenergy is renewable combustion. Noncombustion is not a zero-emissions assertion
 (for example, geothermal can release naturally occurring gases). No emissions are measured.
@@ -1593,9 +1628,13 @@ dim_fuel = spark.createDataFrame(FUEL_POLICY,
     "is_noncombustion boolean, is_fossil boolean, is_combustible boolean, is_storage boolean"
 ).withColumn("classification_version", F.lit("demo14-operational-v1"))
 leaf = fuel.join(F.broadcast(dim_fuel.select("fuel_code")), "fuel_code", "inner").cache()
-require_finite(leaf, "generation_mwh", "generation")
-fail_if_rows(leaf.where(F.col("generation_status").isNull() | (F.col("generation_status") != "reported")),
-             "Suppressed/missing required generation; do not publish partial totals.")
+require_finite(leaf, "generation_mwh", "generation", nullable=True)
+fail_if_rows(leaf.where(
+    F.col("generation_status").isNull()
+    | ~F.col("generation_status").isin("reported", "missing", "suppressed")
+    | ((F.col("generation_status") == "reported") & F.col("generation_mwh").isNull())
+    | ((F.col("generation_status") != "reported") & F.col("generation_mwh").isNotNull())
+), "Generation value/status mismatch; invalid numbers are not missing data.")
 require_finite(leaf, "consumption_for_eg_btu", "fuel input", nonnegative=True, nullable=True)
 require_finite(retail, "retail_sales_mwh", "retail", nonnegative=True)
 fail_if_rows(retail.where(F.col("retail_sales_status").isNull() | (F.col("retail_sales_status") != "reported")),
@@ -1614,29 +1653,49 @@ fail_if_rows(all_totals.where(F.col("generation_status").isNull()
                              | (F.col("generation_status") != "reported")), "Unreported ALL total")
 all_totals = normalize_energy_column(all_totals, "generation_mwh", "generation_units_raw", "MWh")
 universe = dim_month.select("period").crossJoin(dim_state.select("state_code"))
-for frame, name in [(retail, "retail"), (all_totals, "ALL"), (leaf, "leaf generation")]:
+for frame, name in [(retail, "retail"), (all_totals, "ALL")]:
     actual = frame.select("period", "state_code").distinct()
     fail_if_rows(universe.join(actual, ["period", "state_code"], "left_anti"), f"{name}: missing state-month")
     fail_if_rows(actual.join(universe, ["period", "state_code"], "left_anti"), f"{name}: orphan state-month")
+fail_if_rows(leaf.select("period", "state_code").distinct()
+             .join(universe, ["period", "state_code"], "left_anti"), "Fuel: orphan state-month")
+provenance = ["source_url", "batch_id", "ingested_at_utc"]
+grid = (all_totals.select("period", "state_code",
+            *[F.col(field).alias("_total_" + field) for field in provenance])
+        .crossJoin(dim_fuel.select("fuel_code")))
+leaf = (grid.join(leaf, ["period", "state_code", "fuel_code"], "left")
+        .withColumn("generation_status", F.coalesce("generation_status", F.lit("absent"))))
+for field in provenance:
+    leaf = leaf.withColumn(field, F.coalesce(F.col(field), F.col("_total_" + field)))
+leaf = leaf.drop(*["_total_" + field for field in provenance]).cache()
 reconciled = (leaf.groupBy("period", "state_code")
-    .agg(F.collect_list("generation_mwh").alias("components"))
+    .agg(F.collect_list(F.struct("fuel_code", "generation_mwh")).alias("components"))
     .join(all_totals.select("period", "state_code", F.col("generation_mwh").alias("total")),
           ["period", "state_code"]))
+quality_rows = []
 for row in reconciled.collect():
     try:
-        validate_reconciliation(row["total"], row["components"])
+        quality = generation_quality(row["total"], [part["generation_mwh"] for part in row["components"]])
     except ValueError as exc:
         raise RuntimeError(f"Fuel reconciliation failed for {row['state_code']} {row['period']}: {exc}") from exc
+    quality_rows.append({"period": row["period"], "state_code": row["state_code"], **quality})
+fuel_quality = spark.createDataFrame(quality_rows,
+    "period string, state_code string, expected_fuel_count int, reported_fuel_count int, "
+    "reported_components_mwh double, reconciliation_delta_mwh double, reconciliation_status string")
 
 def month_key(frame):
     return frame.withColumn("month_key", F.regexp_replace("period", "-", "").cast("int"))
 
 fact_generation = month_key(leaf)
+fact_generation_totals = month_key(
+    all_totals.withColumnRenamed("generation_mwh", "reported_generation_mwh")
+    .join(fuel_quality, ["period", "state_code"]))
 fact_retail_sales = month_key(retail)
 fact_population = population
 outputs = {
     "dim_state": dim_state, "dim_month": dim_month, "dim_fuel": dim_fuel,
     "fact_generation": fact_generation, "fact_retail_sales": fact_retail_sales,
+    "fact_generation_totals": fact_generation_totals,
     "fact_population": fact_population,
 }
 # Cast/select the public schema, materialize, and validate ALL outputs before publication.
@@ -1647,6 +1706,7 @@ for name, frame in list(outputs.items()):
     outputs[name] = frame
 for name, dimensions in {
     "fact_generation": [("state_code", "dim_state"), ("month_key", "dim_month"), ("fuel_code", "dim_fuel")],
+    "fact_generation_totals": [("state_code", "dim_state"), ("month_key", "dim_month")],
     "fact_retail_sales": [("state_code", "dim_state"), ("month_key", "dim_month")],
     "fact_population": [("state_code", "dim_state")],
 }.items():
@@ -1655,6 +1715,7 @@ for name, dimensions in {
                      f"{name}: orphan {key}")
 print({"quality": "passed", "batch_id": next(iter(batch_ids)),
        "periods": periods, "rows": {name: frame.count() for name, frame in outputs.items()},
+       "fuel_quality": [row.asDict() for row in fuel_quality.groupBy("reconciliation_status").count().collect()],
        "publication_requested": publish_star_schema})
 """
     ),
@@ -1672,7 +1733,7 @@ if publish_star_schema:
     for name, frame in outputs.items():
         (frame.write.format("delta").mode("overwrite").option("overwriteSchema", "true")
          .saveAsTable(f"gold.{name}"))
-    print("Published six additive Delta tables. Verify all fact batch_ids before model refresh.")
+    print("Published seven analytical Delta tables. Verify all fact batch_ids before model refresh.")
 else:
     print("Validation only: no Delta tables were written.")
 """),
@@ -1682,6 +1743,7 @@ else:
 SEMANTIC_TABLES = {
     "dim_state": "State", "dim_month": "Month", "dim_fuel": "Fuel",
     "fact_generation": "Generation", "fact_retail_sales": "Retail Sales",
+    "fact_generation_totals": "Generation Totals",
     "fact_population": "Population",
     "gold_data_freshness": "Data Quality",
 }
@@ -1709,7 +1771,14 @@ QUALITY_MEASURES = {
 
 # Ratios are computed from additive numerators, never averaged row-level percentages.
 MEASURES = {
-    "Net Generation MWh": ("SUM('Generation'[generation_mwh])", "#,##0.00"),
+    "Net Generation MWh": (
+        "IF(ISCROSSFILTERED('Fuel'), [Complete Fuel Generation MWh], [All Fuel Net Generation MWh])", "#,##0.00"),
+    "Fuel Generation Coverage": (
+        "DIVIDE(COALESCE(COUNT('Generation'[generation_mwh]), 0), COUNTROWS('Generation'))", "0.00%"),
+    "Missing Fuel Value Count": (
+        "COUNTROWS('Generation') - COUNT('Generation'[generation_mwh])", "#,##0"),
+    "Complete Fuel Generation MWh": (
+        "IF([Fuel Generation Coverage] = 1, SUM('Generation'[generation_mwh]))", "#,##0.00"),
     "Retail Sales MWh": ("SUM('Retail Sales'[retail_sales_mwh])", "#,##0.00"),
     "Population Snapshot": (
         "IF(HASONEVALUE('Population'[estimate_year]) && HASONEVALUE('Population'[vintage]), "
@@ -1727,9 +1796,9 @@ MEASURES = {
     "Pumped Storage Net MWh": (
         "CALCULATE([Net Generation MWh], KEEPFILTERS('Fuel'[is_storage] = TRUE()))", "#,##0.00"),
     "All Fuel Net Generation MWh": (
-        "CALCULATE([Net Generation MWh], REMOVEFILTERS('Fuel'))", "#,##0.00"),
+        "CALCULATE(SUM('Generation Totals'[reported_generation_mwh]), REMOVEFILTERS('Fuel'))", "#,##0.00"),
     "Generation Mix Share": (
-        "IF([All Fuel Net Generation MWh] > 0, DIVIDE([Net Generation MWh], [All Fuel Net Generation MWh]))", "0.00%"),
+        "IF([All Fuel Net Generation MWh] > 0, DIVIDE([Complete Fuel Generation MWh], [All Fuel Net Generation MWh]))", "0.00%"),
     "Renewable Share": (
         "IF([All Fuel Net Generation MWh] > 0, DIVIDE([Renewable MWh], [All Fuel Net Generation MWh]))", "0.00%"),
     "Noncombustion Share": (
@@ -1737,11 +1806,19 @@ MEASURES = {
     "Fossil Share": (
         "IF([All Fuel Net Generation MWh] > 0, DIVIDE([Fossil MWh], [All Fuel Net Generation MWh]))", "0.00%"),
     "Combustible Input MMBtu": (
+        "IF([Combustible Input Coverage] = 1, "
         "CALCULATE(SUM('Generation'[consumption_mmbtu]), KEEPFILTERS('Fuel'[is_combustible] = TRUE()), "
-        "KEEPFILTERS('Generation'[generation_mwh] > 0), KEEPFILTERS(NOT ISBLANK('Generation'[consumption_mmbtu])))", "#,##0.00"),
+        "KEEPFILTERS('Generation'[generation_mwh] > 0), KEEPFILTERS(NOT ISBLANK('Generation'[consumption_mmbtu]))))", "#,##0.00"),
     "Matched Combustible Generation MWh": (
-        "CALCULATE([Net Generation MWh], KEEPFILTERS('Fuel'[is_combustible] = TRUE()), "
-        "KEEPFILTERS('Generation'[generation_mwh] > 0), KEEPFILTERS(NOT ISBLANK('Generation'[consumption_mmbtu])))", "#,##0.00"),
+        "IF([Combustible Input Coverage] = 1, "
+        "CALCULATE([Complete Fuel Generation MWh], KEEPFILTERS('Fuel'[is_combustible] = TRUE()), "
+        "KEEPFILTERS('Generation'[generation_mwh] > 0), KEEPFILTERS(NOT ISBLANK('Generation'[consumption_mmbtu]))))", "#,##0.00"),
+    "Combustible Input Coverage": (
+        "VAR _expected = CALCULATE(COUNTROWS('Generation'), KEEPFILTERS('Fuel'[is_combustible] = TRUE())) "
+        "VAR _reported = CALCULATE(COUNTROWS('Generation'), KEEPFILTERS('Fuel'[is_combustible] = TRUE()), "
+        "KEEPFILTERS(NOT ISBLANK('Generation'[generation_mwh])), "
+        "KEEPFILTERS(NOT ISBLANK('Generation'[consumption_mmbtu]))) "
+        "RETURN DIVIDE(COALESCE(_reported, 0), _expected)", "0.00%"),
     "Combustible Intensity MMBtu per MWh": (
         "DIVIDE([Combustible Input MMBtu], [Matched Combustible Generation MWh])", "0.000"),
     "Retail Previous Month MWh": (
@@ -1780,13 +1857,15 @@ def analytical_assets():
     root = "fabric/semantic-model/definition/"
     assets[root + "database.tmdl"] = "database Demo14EnergyTemplate\n\tcompatibilityLevel: 1604\n"
     assets[root + "model.tmdl"] = (
-        "model Model\n\tculture: en-US\n\tsourceQueryCulture: en-US\n"
+        "model Model\n\tculture: en-US\n\tdefaultPowerBIDataSourceVersion: powerBI_V3\n\tsourceQueryCulture: en-US\n"
         "\tdiscourageImplicitMeasures\n\n"
         + "\n".join(f"ref table '{name}'" for name in SEMANTIC_TABLES.values()) + "\n"
     )
     hidden = {
         "month_key", "state_code", "fuel_code", "census_state_fips",
-        "generation_mwh", "retail_sales_mwh", "consumption_mmbtu", "population",
+        "generation_mwh", "reported_generation_mwh", "reported_components_mwh",
+        "reconciliation_delta_mwh", "expected_fuel_count", "reported_fuel_count",
+        "retail_sales_mwh", "consumption_mmbtu", "population",
         "batch_id", "source_url", "source_units_json", "ingested_at_utc",
     }
     for physical, name in SEMANTIC_TABLES.items():
@@ -1803,6 +1882,7 @@ def analytical_assets():
     relationships = []
     for fact, dimensions in {
         "Generation": [("month_key", "Month"), ("state_code", "State"), ("fuel_code", "Fuel")],
+        "Generation Totals": [("month_key", "Month"), ("state_code", "State")],
         "Retail Sales": [("month_key", "Month"), ("state_code", "State")],
         "Population": [("state_code", "State")],
     }.items():
@@ -1823,7 +1903,8 @@ def analytical_assets():
                    for physical, name in SEMANTIC_TABLES.items()},
         "binding_gate": [
             "User approves verified deployment target and source schema.",
-            "All six Delta tables published and fact batch IDs reconciled.",
+            "All seven Delta tables published and fact batch IDs reconciled.",
+            "Missing fuel values remain null; incomplete fuel aggregates are BLANK with explicit coverage.",
             "Verify existing gold.gold_data_freshness schema and snapshot separately; it is not star-run health.",
             "Author real source expression/partitions using verified runtime contract.",
             "Deserialize with Microsoft TOM/TMDL; execute DAX acceptance queries before binding app.",

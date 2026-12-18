@@ -1,0 +1,73 @@
+/// gold.fact_generation_totals; grain: month_key, state_code. UNBOUND authoring template.
+table 'Generation Totals'
+
+	column month_key
+		dataType: int64
+		sourceColumn: month_key
+		summarizeBy: none
+		isHidden
+
+	column state_code
+		dataType: string
+		sourceColumn: state_code
+		summarizeBy: none
+		isHidden
+
+	column reported_generation_mwh
+		dataType: double
+		sourceColumn: reported_generation_mwh
+		summarizeBy: none
+		isHidden
+
+	column expected_fuel_count
+		dataType: int64
+		sourceColumn: expected_fuel_count
+		summarizeBy: none
+		isHidden
+
+	column reported_fuel_count
+		dataType: int64
+		sourceColumn: reported_fuel_count
+		summarizeBy: none
+		isHidden
+
+	column reported_components_mwh
+		dataType: double
+		sourceColumn: reported_components_mwh
+		summarizeBy: none
+		isHidden
+
+	column reconciliation_delta_mwh
+		dataType: double
+		sourceColumn: reconciliation_delta_mwh
+		summarizeBy: none
+		isHidden
+
+	column reconciliation_status
+		dataType: string
+		sourceColumn: reconciliation_status
+		summarizeBy: none
+
+	column source_units_json
+		dataType: string
+		sourceColumn: source_units_json
+		summarizeBy: none
+		isHidden
+
+	column source_url
+		dataType: string
+		sourceColumn: source_url
+		summarizeBy: none
+		isHidden
+
+	column batch_id
+		dataType: string
+		sourceColumn: batch_id
+		summarizeBy: none
+		isHidden
+
+	column ingested_at_utc
+		dataType: dateTime
+		sourceColumn: ingested_at_utc
+		summarizeBy: none
+		isHidden

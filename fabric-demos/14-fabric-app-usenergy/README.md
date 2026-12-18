@@ -35,16 +35,16 @@ open securely embedded Power BI analytics, follow seven learning labs, and confi
 Ask Energy after its authorization and runtime gates are satisfied. Ontology supplies
 business context; it is not a replacement for the semantic-model calculation engine.
 
-### What is implemented locally versus pending
+### Implementation and pilot validation
 
 | Area | Local implementation | Live validation still required |
 |---|---|---|
-| Existing app and five Gold tables | Preserved; shared app selections now survive page navigation | Reconcile displayed values after notebook refresh |
-| Analytical foundation | Additive star-schema notebook, grain/quality contracts, explicit Census configuration | Run Spark notebooks; approve star publication |
-| Semantic model | Unbound TMDL template and explicit DAX measures | Bind a real Direct Lake source, validate with the model engine, deploy after approval |
+| Existing app and five Gold tables | Protected app validated standalone and inside Fabric; corrected EIA units and reported ALL totals | Repeat acceptance in each new environment |
+| Analytical foundation | Seven analytical Delta tables published and verified in the approved pilot; missing values remain null | Configure source credentials and approve publication separately in each new environment |
+| Semantic model | Pilot Direct Lake model refreshed; all 28 measures and 5,712 state/month/fuel results verified; checked-in TMDL remains portable and unbound | Bind real partitions and repeat live DAX validation for each deployment |
 | Power BI | Five data-bound PBIR pages and executive dashboard pinning instructions | Render/review all pages, publish report, create service dashboard, verify consumer access |
 | Ontology | Business-context UI only; deployable ontology specification is not included | Author, create, and bind the current Fabric IQ ontology preview experience |
-| Data agent | Bounded server-only MCP transport and disconnected chat UI | Author source instructions and benchmarks; publish/verify agent, evaluate responses, authorize callers, generate the function contract |
+| Data agent | Pilot agent published against all eight semantic-model tables; MCP discovery and missing-value answer verified; portable instructions included | Review invocation authorization, restore local Functions prerequisites, generate/register the typed function contract, and verify deployed chat |
 | App integration | Secure-report frame, business-context/source view, Ask Energy UI, learning center | Configure verified item URLs; chat remains disabled until its typed provider is registered |
 
 Native charts intentionally continue to use the verified Lakehouse connector. There is no
@@ -57,6 +57,29 @@ Start with [the guided labs](docs/LEARNING_PATH.md), the
 [semantic-model assets](fabric/semantic-model/README.md), the
 [Power BI project](fabric/power-bi/README.md), and the
 [server integration gate](packages/functions/README.md).
+
+### Published Data Agent pilot
+
+The recommended Ask Energy route is a server-side function calling the published Fabric
+Data Agent MCP endpoint, grounded in the verified semantic model. The ontology is complementary
+business context, not a prerequisite or a substitute for these measures.
+
+The pilot `EnergyIntelligenceAgent` uses the eight curated model tables and the checked-in
+[agent instructions](fabric/data-agent/instructions.md). Publication was verified through MCP
+`initialize`, `notifications/initialized`, and `tools/list`; the service negotiated protocol
+`2025-06-18` and advertised a read-only tool with a required `userQuestion` string. Discover
+the tool again for each deployment rather than hard-coding the pilot tool name.
+
+Live checks confirmed the unfiltered 68.43% fuel coverage and 1,803 missing values. A published
+MCP answer for Virginia, February 2026, petroleum liquids correctly returned blank generation,
+zero coverage, one missing value, and the separately reported ALL total of 9,367,415.19 MWh.
+It also correctly rejected interpreting a missing value as zero or the supply-balance proxy
+as evidence of electricity exports.
+
+This proves the agent endpoint, not the app-to-function integration. In-app chat remains
+disabled until its typed provider and deployed authorization/runtime checks pass. The local
+Core Tools restore was blocked by package-feed TLS failures; the official GitHub release
+lookup also required organization SSO authorization. Do not weaken TLS or bypass SSO.
 
 ### App integration configuration
 
@@ -720,6 +743,10 @@ becomes MMBtu (multiply by 1,000,000). Raw unit labels remain in provenance.
 Unsupported units fail rather than silently producing mis-scaled values.
 State/national generation and fuel-mix denominators use the reported EIA `ALL`
 total. Never sum all returned fuel rows: they contain overlapping totals and subtypes.
+The analytical star preserves missing/suppressed fuel values as null and records
+reported ALL totals separately. Its fuel aggregates and shares return BLANK when
+selected values are incomplete; display fuel coverage beside those metrics.
+Fully reported component sets must still reconcile. No residual generation is invented.
 Chart number formats belong to the visual DataTable column metadata and use
 VBA/ECMA-376 patterns (`#,0`, `0.0`, `0.00`), not D3 format strings.
 
