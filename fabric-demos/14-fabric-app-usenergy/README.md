@@ -611,6 +611,19 @@ Then:
 Until this real connector is configured, the app displays an actionable setup-required state and
 does not invent business values.
 
+### Verify the deployed SQL endpoint binding
+
+With the installed 1.36.2 toolchain, Lakehouse discovery/inspection uses the parent
+Lakehouse ID, but the deployed SQL connector needs its **SQL endpoint item ID**.
+Read the approved Lakehouse through Fabric REST and obtain
+`properties.sqlEndpointProperties.id`; verify that ID resolves to an item of type
+`SQLEndpoint` in the same workspace. Before deployment, set this connector's
+`config.itemId` to that verified endpoint ID, not the parent Lakehouse ID.
+Otherwise connector application can fail with
+`datasource ... of type SqlAnalyticsEndpoint was not found`.
+Continue using the parent Lakehouse ID for direct CLI source inspection.
+Do not overwrite the authored aggregate schema with `connector add --yes`.
+
 ## Step 10: Run the protected app locally
 
 ```powershell
@@ -701,6 +714,12 @@ performed as part of project generation or validation.
 
 The supply-balance metric is a simple proxy. It is not an interchange-adjusted power balance.
 Census population is an annual estimate applied to the selected monthly periods.
+Gold normalizes EIA's row-level source scales before calculating these metrics:
+thousand MWh and million kWh become MWh (multiply by 1,000), and million MMBtu
+becomes MMBtu (multiply by 1,000,000). Raw unit labels remain in provenance.
+Unsupported units fail rather than silently producing mis-scaled values.
+State/national generation and fuel-mix denominators use the reported EIA `ALL`
+total. Never sum all returned fuel rows: they contain overlapping totals and subtypes.
 
 ## Security design
 

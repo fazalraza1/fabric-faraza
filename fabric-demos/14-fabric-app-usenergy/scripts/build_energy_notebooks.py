@@ -19,6 +19,39 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 NOTEBOOKS = ROOT / "notebooks"
 
+def energy_unit_factor(unit, target):
+    """Convert only explicitly supported EIA row-level energy units."""
+    import re
+
+    factors = {
+        "MWh": {
+            "megawatthours": 1.0, "mwh": 1.0,
+            "thousandmegawatthours": 1000.0, "millionkilowatthours": 1000.0,
+        },
+        "MMBtu": {
+            "mmbtu": 1.0, "millionbtu": 1.0, "millionbritishthermalunits": 1.0,
+            "millionmmbtu": 1000000.0,
+        },
+    }
+    normalized = re.sub("[^a-z]", "", unit.lower()) if isinstance(unit, str) else None
+    if target not in factors or normalized not in factors[target]:
+        raise ValueError(f"Missing or unsupported energy unit {unit!r} for {target}.")
+    return factors[target][normalized]
+
+
+ENERGY_UNIT_HELPERS = inspect.getsource(energy_unit_factor) + '''
+
+def normalize_energy_column(frame, value_column, unit_column, target, output_column=None):
+    units = [row[unit_column] for row in frame.where(F.col(value_column).isNotNull())
+             .select(unit_column).distinct().collect()]
+    factors = [(unit, energy_unit_factor(unit, target)) for unit in units]
+    if not factors:
+        return frame.withColumn(output_column or value_column, F.lit(None).cast("double"))
+    factor = F.create_map(*[literal for unit, scale in factors
+                            for literal in (F.lit(unit), F.lit(scale))])[F.col(unit_column)]
+    return frame.withColumn(output_column or value_column, F.col(value_column) * factor)
+'''
+
 
 def lines(text: str) -> list[str]:
     source = text.strip("\n").splitlines()
@@ -927,62 +960,37 @@ retail = retail.where(F.col("period").isin(selected_periods))
 
 `consumption_for_eg_btu` is retained with its EIA source-unit metadata. The normalized
 `consumption_for_eg_mmbtu` column is published only after the row-level EIA unit fields are
-validated as MWh and MMBtu.
+validated and converted to MWh and MMBtu. State totals use the reported EIA `ALL` row,
+not the sum of overlapping aggregate and subtype fuel rows.
 """
         ),
         code(
             """
-def normalized_units(df, column_name):
-    return {
-        row["unit"]
-        for row in (
-            df.where(F.col(column_name).isNotNull())
-            .select(
-                F.lower(
-                    F.regexp_replace(F.trim(F.col(column_name)), "[^A-Za-z]", "")
-                ).alias("unit")
-            )
-            .distinct()
-            .collect()
-        )
-    }
-
-def assert_units(df, column_name, accepted, dataset_name):
-    actual = normalized_units(df, column_name)
-    if not actual:
-        raise RuntimeError(f"{dataset_name} returned no row-level unit for {column_name}.")
-    unexpected = actual.difference(accepted)
-    if unexpected:
-        raise RuntimeError(
-            f"{dataset_name} returned unsupported {column_name} values: {sorted(unexpected)}"
-        )
-
-assert_units(
-    fuel,
-    "generation_units_raw",
-    {"megawatthours", "mwh"},
-    "EIA electric power operations",
+""" + ENERGY_UNIT_HELPERS + """
+fuel = normalize_energy_column(fuel, "generation_mwh", "generation_units_raw", "MWh")
+fuel = normalize_energy_column(
+    fuel, "consumption_for_eg_btu", "consumption_for_eg_btu_units_raw", "MMBtu",
+    "consumption_for_eg_mmbtu",
 )
-assert_units(
-    fuel,
-    "consumption_for_eg_btu_units_raw",
-    {"mmbtu", "millionbtu", "millionbritishthermalunits"},
-    "EIA electric power operations",
-)
-assert_units(
-    retail,
-    "retail_sales_units_raw",
-    {"megawatthours", "mwh"},
-    "EIA retail sales",
-)
+retail = normalize_energy_column(retail, "retail_sales_mwh", "retail_sales_units_raw", "MWh")
 
-state_totals = fuel.groupBy("period", "state_code").agg(
-    F.sum("generation_mwh").alias("state_generation_mwh")
+all_generation = fuel.where(F.col("fuel_code") == "ALL")
+if all_generation.where(
+    F.col("generation_mwh").isNull() | F.isnan("generation_mwh")
+    | (F.abs("generation_mwh") == float("inf"))
+    | F.col("generation_status").isNull() | (F.col("generation_status") != "reported")
+).limit(1).count():
+    raise RuntimeError("State generation requires finite reported EIA ALL totals.")
+missing_all = (fuel.select("period", "state_code").distinct()
+    .join(all_generation.select("period", "state_code"), ["period", "state_code"], "left_anti"))
+if missing_all.limit(1).count():
+    raise RuntimeError("Missing EIA ALL total for a selected state-month.")
+state_totals = all_generation.select(
+    "period", "state_code", F.col("generation_mwh").alias("state_generation_mwh")
 )
 gold_energy = (
     fuel.join(state_totals, ["period", "state_code"])
     .join(population.select("state_code", "population"), "state_code")
-    .withColumn("consumption_for_eg_mmbtu", F.col("consumption_for_eg_btu"))
     .withColumn("generation_mix_pct", ratio(F.col("generation_mwh"), F.col("state_generation_mwh")) * 100)
     .withColumn(
         "fuel_intensity_mmbtu_per_mwh",
@@ -1009,12 +1017,11 @@ gold_energy = (
         code(
             """
 generation_rollup = fuel.groupBy("period", "state_code", "state_name").agg(
-    F.sum("generation_mwh").alias("generation_mwh"),
     F.sum(F.when(F.col("fuel_category") == "carbon_free", F.col("generation_mwh"))).alias("carbon_free_mwh"),
     F.sum(F.when(F.col("fuel_category") == "fossil", F.col("generation_mwh"))).alias("fossil_mwh"),
     F.count("*").alias("fuel_rows"),
     F.sum(F.when(F.col("generation_status") == "reported", 1).otherwise(0)).alias("reported_fuel_rows"),
-)
+).join(state_totals, ["period", "state_code"]).withColumnRenamed("state_generation_mwh", "generation_mwh")
 
 state_month = (
     generation_rollup.join(retail, ["period", "state_code", "state_name"], "full")
@@ -1594,20 +1601,18 @@ require_finite(retail, "retail_sales_mwh", "retail", nonnegative=True)
 fail_if_rows(retail.where(F.col("retail_sales_status").isNull() | (F.col("retail_sales_status") != "reported")),
              "Suppressed/missing required retail sales")
 
-def require_units(frame, column, accepted, value_column):
-    unit = F.lower(F.regexp_replace(F.trim(F.col(column)), "[^A-Za-z]", ""))
-    fail_if_rows(frame.where(F.col(value_column).isNotNull() & (unit.isNull() | ~unit.isin(accepted))),
-                 f"Missing or unsupported row-level units: {column}")
-
-require_units(leaf, "generation_units_raw", ["megawatthours", "mwh"], "generation_mwh")
-require_units(leaf, "consumption_for_eg_btu_units_raw",
-              ["mmbtu", "millionbtu", "millionbritishthermalunits"], "consumption_for_eg_btu")
-require_units(retail, "retail_sales_units_raw", ["megawatthours", "mwh"], "retail_sales_mwh")
+""" + ENERGY_UNIT_HELPERS + """
+leaf = normalize_energy_column(leaf, "generation_mwh", "generation_units_raw", "MWh")
+leaf = normalize_energy_column(
+    leaf, "consumption_for_eg_btu", "consumption_for_eg_btu_units_raw", "MMBtu",
+    "consumption_mmbtu",
+)
+retail = normalize_energy_column(retail, "retail_sales_mwh", "retail_sales_units_raw", "MWh")
 all_totals = fuel.where(F.col("fuel_code") == "ALL")
 require_finite(all_totals, "generation_mwh", "ALL total")
 fail_if_rows(all_totals.where(F.col("generation_status").isNull()
                              | (F.col("generation_status") != "reported")), "Unreported ALL total")
-require_units(all_totals, "generation_units_raw", ["megawatthours", "mwh"], "generation_mwh")
+all_totals = normalize_energy_column(all_totals, "generation_mwh", "generation_units_raw", "MWh")
 universe = dim_month.select("period").crossJoin(dim_state.select("state_code"))
 for frame, name in [(retail, "retail"), (all_totals, "ALL"), (leaf, "leaf generation")]:
     actual = frame.select("period", "state_code").distinct()
@@ -1626,7 +1631,7 @@ for row in reconciled.collect():
 def month_key(frame):
     return frame.withColumn("month_key", F.regexp_replace("period", "-", "").cast("int"))
 
-fact_generation = month_key(leaf).withColumnRenamed("consumption_for_eg_btu", "consumption_mmbtu")
+fact_generation = month_key(leaf)
 fact_retail_sales = month_key(retail)
 fact_population = population
 outputs = {
