@@ -32,8 +32,9 @@ export function integrationLink(
       }
       url.searchParams.set('autoAuth', 'true');
     } else {
-      const host = kind === 'dashboard' ? 'app.powerbi.com' : 'app.fabric.microsoft.com';
-      if (url.hostname !== host || url.pathname === '/' ||
+      const trustedHost = url.hostname === 'app.powerbi.com' ||
+        (kind === 'agent' && url.hostname === 'app.fabric.microsoft.com');
+      if (!trustedHost || url.pathname === '/' ||
           (kind === 'dashboard' && !/^\/groups\/[^/]+\/dashboards\/[^/]+/.test(url.pathname))) {
         throw new Error(`Use the authenticated ${kind === 'dashboard' ? 'Power BI dashboard' : 'Fabric data agent'} item link.`);
       }

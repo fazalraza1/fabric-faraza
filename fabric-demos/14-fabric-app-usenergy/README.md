@@ -43,7 +43,7 @@ business context; it is not a replacement for the semantic-model calculation eng
 | Analytical foundation | Seven analytical Delta tables published and verified in the approved pilot; missing values remain null | Configure source credentials and approve publication separately in each new environment |
 | Semantic model | Pilot Direct Lake model refreshed; all 28 measures and 5,712 state/month/fuel results verified; checked-in TMDL remains portable and unbound | Bind real partitions and repeat live DAX validation for each deployment |
 | Power BI | Five data-bound PBIR pages and executive dashboard pinning instructions | Render/review all pages, publish report, create service dashboard, verify consumer access |
-| Ontology | Business-context UI only; deployable ontology specification is not included | Author, create, and bind the current Fabric IQ ontology preview experience |
+| Ontology | Pilot new-experience ontology generated from the model with eight entities and eight relationships; bound-measure answer verified; missing-data rule linked to its concepts | Repeat source/binding verification per environment; review entity identities before optional instance-graph materialization; app context view is not live traversal |
 | Data agent | Pilot agent published against all eight semantic-model tables; MCP discovery and missing-value answer verified; portable instructions included | Review invocation authorization, restore local Functions prerequisites, generate/register the typed function contract, and verify deployed chat |
 | App integration | Secure-report frame, business-context/source view, Ask Energy UI, learning center | Configure verified item URLs; chat remains disabled until its typed provider is registered |
 
@@ -63,6 +63,13 @@ Start with [the guided labs](docs/LEARNING_PATH.md), the
 The recommended Ask Energy route is a server-side function calling the published Fabric
 Data Agent MCP endpoint, grounded in the verified semantic model. The ontology is complementary
 business context, not a prerequisite or a substitute for these measures.
+
+The pilot `EnergyIntelligenceOntology` was created through the current portal's **Generate
+Ontology** workflow, not the legacy V1 JSON authoring flow. Its V2 agent surface was discovered
+and a grounded generation-total answer reconciled to the model. The linked rule **Missing fuel
+observations remain unknown** preserves the same policy as the model and Data Agent. Rules
+provide context; they do not execute data validation. The app's business-context screen remains
+a reviewed conceptual view, not a live ontology traversal.
 
 The pilot `EnergyIntelligenceAgent` uses the eight curated model tables and the checked-in
 [agent instructions](fabric/data-agent/instructions.md). Publication was verified through MCP
@@ -89,7 +96,8 @@ existing frontend `.env.local`; preserve existing authentication configuration.
 
 - `VITE_ENERGY_POWERBI_EMBED_URL`: verified **Website or portal** secure report embed URL.
 - `VITE_ENERGY_POWERBI_DASHBOARD_URL`: authenticated service-dashboard link.
-- `VITE_ENERGY_DATA_AGENT_URL`: authenticated Fabric portal item link, not the MCP API endpoint.
+- `VITE_ENERGY_DATA_AGENT_URL`: authenticated Fabric or Power BI portal data-agent item link,
+  not the MCP API endpoint.
 
 Empty settings show explicit configuration states. The app rejects public publish-to-web
 report URLs, unsupported report query parameters, and untrusted link origins. Secure

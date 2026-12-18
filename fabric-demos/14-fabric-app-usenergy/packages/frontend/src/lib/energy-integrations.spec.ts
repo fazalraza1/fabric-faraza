@@ -22,6 +22,17 @@ describe('energy integration links', () => {
     expect(integrationLink('https://example.com/agent', 'agent').error).toBeTruthy();
   });
 
+  it('accepts data-agent item links in both official portals without broadening dashboard access', () => {
+    const path = '/groups/11111111-1111-1111-1111-111111111111/aiskills/22222222-2222-2222-2222-222222222222';
+    for (const host of ['app.fabric.microsoft.com', 'app.powerbi.com']) {
+      expect(integrationLink(`https://${host}${path}`, 'agent').error).toBeNull();
+      expect(integrationLink(`https://${host}.evil.test${path}`, 'agent').error).toBeTruthy();
+      expect(integrationLink(`https://user:secret@${host}${path}`, 'agent').error).toBeTruthy();
+    }
+    expect(integrationLink('https://app.fabric.microsoft.com/groups/me/dashboards/test', 'dashboard').error)
+      .toBeTruthy();
+  });
+
   it('labels current app selections as context rather than authorization', () => {
     expect(contextualQuestion('Explain this', { period: '2026-01', stateCode: 'TX', fuelCode: 'NG' }))
       .toContain('context, not authorization');
